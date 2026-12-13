@@ -30,6 +30,33 @@ const TICK_ITEMS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((i) => ({
   transform: [{ rotate: `${i * 30}deg` }, { translateY: -130 }] as const,
 }));
 
+// Static dial furniture: isolated so the once-per-second numeral update never re-renders the 12 ticks.
+const ChronometerTicks = React.memo(function ChronometerTicks({
+  primaryColor,
+  hairlineColor,
+}: {
+  primaryColor: string;
+  hairlineColor: string;
+}) {
+  return (
+    <View style={styles.ticksContainer} pointerEvents="none">
+      {TICK_ITEMS.map((item) => (
+        <View
+          key={item.id}
+          style={[
+            styles.tick,
+            {
+              backgroundColor: item.isMajor ? primaryColor : hairlineColor,
+              opacity: item.isMajor ? 0.6 : 0.25,
+              transform: item.transform,
+            },
+          ]}
+        />
+      ))}
+    </View>
+  );
+});
+
 export const MainFocus3D: React.FC<Props> = React.memo(function MainFocus3D({
   isRunning,
   elapsedText,
@@ -140,21 +167,7 @@ export const MainFocus3D: React.FC<Props> = React.memo(function MainFocus3D({
       />
 
       {/* Precision Chronometer Ticks */}
-      <View style={styles.ticksContainer} pointerEvents="none">
-        {TICK_ITEMS.map((item) => (
-          <View
-            key={item.id}
-            style={[
-              styles.tick,
-              {
-                backgroundColor: item.isMajor ? primaryColor : hairlineColor,
-                opacity: item.isMajor ? 0.6 : 0.25,
-                transform: item.transform,
-              },
-            ]}
-          />
-        ))}
-      </View>
+      <ChronometerTicks primaryColor={primaryColor} hairlineColor={hairlineColor} />
 
       {/* Central Pure Numeral & Subtle Progress */}
       <View style={styles.content}>
@@ -261,23 +274,6 @@ const styles = StyleSheet.create({
   },
   railFill: {
     height: 1.5,
-  },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 14,
-  },
-  statusBeacon: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
-  },
-  statusText: {
-    fontFamily: 'System',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.8,
   },
 });
 

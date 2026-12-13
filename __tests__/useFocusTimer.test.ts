@@ -5,6 +5,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 import {
   calculateTargetSeconds,
+  computeElapsedSeconds,
   formatElapsed,
   getNextPomodoroStage,
   getResetPomodoroState,
@@ -145,5 +146,26 @@ describe('getResetPomodoroState', () => {
       nextMode: 'focus',
       nextCycle: 1,
     });
+  });
+});
+
+describe('computeElapsedSeconds', () => {
+  test('derives whole seconds from the wall clock', () => {
+    expect(computeElapsedSeconds(1_000, 1_000)).toBe(0);
+    expect(computeElapsedSeconds(1_000, 1_999)).toBe(0);
+    expect(computeElapsedSeconds(1_000, 2_000)).toBe(1);
+    expect(computeElapsedSeconds(0, 1_500_000)).toBe(1500);
+  });
+
+  test('never drifts: result depends only on timestamps, not on tick count', () => {
+    const startedAt = 10_000;
+    const lateTick = computeElapsedSeconds(startedAt, startedAt + 61_700);
+    expect(lateTick).toBe(61);
+  });
+
+  test('clamps clock skew and invalid input to zero', () => {
+    expect(computeElapsedSeconds(5_000, 1_000)).toBe(0);
+    expect(computeElapsedSeconds(Number.NaN, 1_000)).toBe(0);
+    expect(computeElapsedSeconds(1_000, Number.POSITIVE_INFINITY)).toBe(0);
   });
 });

@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { isRunningInExpoGo } from 'expo';
 import type * as NotificationsType from 'expo-notifications';
 
@@ -12,12 +12,17 @@ if (!isExpoGoOnAndroid) {
     notificationsModule = require('expo-notifications') as typeof NotificationsType;
 
     notificationsModule.setNotificationHandler({
-      handleNotification: async () => ({
-        shouldShowBanner: true,
-        shouldShowList: true,
-        shouldPlaySound: true,
-        shouldSetBadge: false,
-      }),
+      // While the app is in the foreground the in-app banner and chime already announce completion,
+      // so the system alert is suppressed to avoid a doubled banner and overlapping sounds.
+      handleNotification: async () => {
+        const isForeground = AppState.currentState === 'active';
+        return {
+          shouldShowBanner: !isForeground,
+          shouldShowList: true,
+          shouldPlaySound: !isForeground,
+          shouldSetBadge: false,
+        };
+      },
     });
 
     if (Platform.OS === 'android') {

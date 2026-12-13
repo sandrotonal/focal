@@ -113,6 +113,17 @@ export type UseFocusTimerOptions = {
   onSessionComplete: (addedMinutes: number) => void;
 };
 
+/**
+ * Whole seconds elapsed on the wall clock. The single source of truth for the countdown, so
+ * throttled intervals, background suspension and re-renders can never accumulate drift.
+ */
+export function computeElapsedSeconds(startedAt: number, now: number): number {
+  if (!Number.isFinite(startedAt) || !Number.isFinite(now)) {
+    return 0;
+  }
+  return Math.max(0, Math.floor((now - startedAt) / 1000));
+}
+
 function getInitialTimerState(initialCycle = 1) {
   try {
     const persisted = loadTimerState();
@@ -135,7 +146,7 @@ function getInitialTimerState(initialCycle = 1) {
     }
 
     const restoredElapsed = persisted.startedAt
-      ? persisted.elapsed + Math.floor((now - persisted.startedAt) / 1000)
+      ? computeElapsedSeconds(persisted.startedAt, now)
       : persisted.elapsed;
 
     return {
@@ -201,6 +212,9 @@ export function useFocusTimer({
   const timerModeRef = useRef<PomodoroStage>(initialState.timerMode);
   const cycleRef = useRef(initialState.pomodoroCycle);
   const prevPomodoroEnabledRef = useRef(pomodoroEnabled);
+  const scheduleGenerationRef = useRef(0);
+  const effectiveTargetRef = useRef(0);
+  const handleCompleteRef = useRef<() => void>(() => {});
 
   // Target duration dynamically based on current interval stage
   const effectiveTargetSeconds = useMemo(() => {
@@ -249,6 +263,7 @@ export function useFocusTimer({
       prevPomodoroEnabledRef.current = pomodoroEnabled;
 
       clearScheduledCompletion();
+      stopAmbientSound();
       elapsedRef.current = 0;
       runningRef.current = false;
       startedAtRef.current = null;
@@ -277,7 +292,7 @@ export function useFocusTimer({
       if (!isMounted) return;
       if (!runningRef.current && elapsedRef.current === 0 && persisted.isRunning && persisted.startedAt) {
         const now = Date.now();
-        const restoredElapsed = persisted.elapsed + Math.floor((now - persisted.startedAt) / 1000);
+        const restoredElapsed = computeElapsedSeconds(persisted.startedAt, now);
         elapsedRef.current = restoredElapsed;
         runningRef.current = true;
         startedAtRef.current = persisted.startedAt;
@@ -312,25 +327,31 @@ export function useFocusTimer({
       return;
     }
 
+    // Only the most recent request may own the notification slot; an earlier request that
+    // resolves late cancels its own identifier instead of leaking a duplicate alert.
+    const generation = ++scheduleGenerationRef.current;
     const remainingSeconds = Math.max(effectiveTargetSeconds - elapsedRef.current, 1);
     const title = timerModeRef.current === 'focus' ? notificationTitle : breakNotificationTitle;
     const body = timerModeRef.current === 'focus' ? notificationBody : breakNotificationBody;
 
     try {
       const identifier = await scheduleFocusCompletion(remainingSeconds, title, body);
-      if (identifier && runningRef.current && enabled) {
-        scheduledNotificationIdRef.current = identifier;
-        saveTimerState({
-          elapsed: elapsedRef.current,
-          isRunning: true,
-          startedAt: startedAtRef.current ?? Date.now() - elapsedRef.current * 1000,
-          scheduledNotificationId: identifier,
-          timerMode: timerModeRef.current,
-          pomodoroCycle: cycleRef.current,
-        });
-      } else if (identifier) {
-        await cancelFocusCompletion(identifier);
+      if (!identifier) {
+        return;
       }
+      if (generation !== scheduleGenerationRef.current || !runningRef.current) {
+        await cancelFocusCompletion(identifier);
+        return;
+      }
+      scheduledNotificationIdRef.current = identifier;
+      saveTimerState({
+        elapsed: elapsedRef.current,
+        isRunning: true,
+        startedAt: startedAtRef.current ?? Date.now() - elapsedRef.current * 1000,
+        scheduledNotificationId: identifier,
+        timerMode: timerModeRef.current,
+        pomodoroCycle: cycleRef.current,
+      });
     } catch {
       // Graceful notification fallback
     }
@@ -346,7 +367,12 @@ export function useFocusTimer({
 
   // Completion trigger handler with automatic Pomodoro progression
   const handleComplete = useCallback(() => {
+    // Interval tick and AppState reconciliation can both detect completion in the same frame.
+    if (!runningRef.current) {
+      return;
+    }
     stopAmbientSound();
+    clearScheduledCompletion();
     const currentMode = timerModeRef.current;
     const currentCycle = cycleRef.current;
 
@@ -388,7 +414,6 @@ export function useFocusTimer({
     cycleRef.current = nextCycle;
     setPomodoroCycle(nextCycle);
 
-    scheduledNotificationIdRef.current = null;
     saveTimerState({
       elapsed: 0,
       isRunning: false,
@@ -402,6 +427,7 @@ export function useFocusTimer({
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
   }, [
+    clearScheduledCompletion,
     durationUnit,
     hapticsEnabled,
     onPomodoroCycleChange,
@@ -413,36 +439,47 @@ export function useFocusTimer({
     soundAlertTone,
   ]);
 
-  // Active interval loop with drift reconciliation
+  // Active countdown: the wall clock is authoritative; the timer only decides when to look.
+  // Ticks are aligned to the whole-second boundary of startedAt so the display never lags behind.
+  useEffect(() => {
+    handleCompleteRef.current = handleComplete;
+    effectiveTargetRef.current = effectiveTargetSeconds;
+  }, [effectiveTargetSeconds, handleComplete]);
+
   useEffect(() => {
     if (!isRunning) {
       return;
     }
 
-    const interval = setInterval(() => {
-      const now = Date.now();
-      let nextElapsed = elapsedRef.current + 1;
-
-      // Reconcile with startedAt wall-clock to avoid timing drift
-      if (startedAtRef.current) {
-        const wallClockElapsed = Math.floor((now - startedAtRef.current) / 1000);
-        if (Math.abs(wallClockElapsed - nextElapsed) > 1) {
-          nextElapsed = wallClockElapsed;
-        }
+    const msUntilNextSecond = (startedAt: number | null): number => {
+      if (startedAt === null) {
+        return 1000;
       }
+      const intoSecond = (((Date.now() - startedAt) % 1000) + 1000) % 1000;
+      return Math.max(20, 1000 - intoSecond + 5);
+    };
 
-      if (nextElapsed >= effectiveTargetSeconds) {
-        clearInterval(interval);
-        handleComplete();
+    let timeoutId: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const startedAt = startedAtRef.current;
+      const nextElapsed =
+        startedAt === null ? elapsedRef.current + 1 : computeElapsedSeconds(startedAt, Date.now());
+
+      if (nextElapsed >= effectiveTargetRef.current) {
+        handleCompleteRef.current();
         return;
       }
 
-      elapsedRef.current = nextElapsed;
-      setElapsed(nextElapsed);
-    }, 1000);
+      if (nextElapsed !== elapsedRef.current) {
+        elapsedRef.current = nextElapsed;
+        setElapsed(nextElapsed);
+      }
+      timeoutId = setTimeout(tick, msUntilNextSecond(startedAt));
+    };
 
-    return () => clearInterval(interval);
-  }, [effectiveTargetSeconds, handleComplete, isRunning]);
+    timeoutId = setTimeout(tick, msUntilNextSecond(startedAtRef.current));
+    return () => clearTimeout(timeoutId);
+  }, [isRunning]);
 
   // AppState background/foreground lifecycle reconciliation
   useEffect(() => {
@@ -459,11 +496,10 @@ export function useFocusTimer({
           pomodoroCycle: cycleRef.current,
         });
       } else if (nextState === 'active' && startedAtRef.current) {
-        const now = Date.now();
-        const wallClockElapsed = Math.floor((now - startedAtRef.current) / 1000);
+        const wallClockElapsed = computeElapsedSeconds(startedAtRef.current, Date.now());
 
-        if (wallClockElapsed >= effectiveTargetSeconds) {
-          handleComplete();
+        if (wallClockElapsed >= effectiveTargetRef.current) {
+          handleCompleteRef.current();
         } else {
           elapsedRef.current = wallClockElapsed;
           setElapsed(wallClockElapsed);
@@ -473,7 +509,7 @@ export function useFocusTimer({
 
     const subscription = AppState.addEventListener('change', handleAppStateChange);
     return () => subscription.remove();
-  }, [effectiveTargetSeconds, handleComplete]);
+  }, []);
 
   // Reschedule notification when timer state changes
   useEffect(() => {
@@ -507,7 +543,6 @@ export function useFocusTimer({
       startedAtRef.current = baseStart;
       void playFocusStartSound();
       startAmbientSound(ambientSound);
-      void scheduleCompletion();
       saveTimerState({
         elapsed: elapsedRef.current,
         isRunning: true,
@@ -517,6 +552,15 @@ export function useFocusTimer({
         pomodoroCycle: cycleRef.current,
       });
     } else {
+      // Freeze at the true wall-clock position rather than the last rendered second.
+      if (startedAtRef.current !== null) {
+        const frozen = Math.min(
+          computeElapsedSeconds(startedAtRef.current, now),
+          Math.max(0, effectiveTargetRef.current - 1)
+        );
+        elapsedRef.current = frozen;
+        setElapsed(frozen);
+      }
       startedAtRef.current = null;
       void playTickSound();
       stopAmbientSound();
@@ -532,7 +576,7 @@ export function useFocusTimer({
     }
 
     triggerImpact(nextRunning ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light);
-  }, [ambientSound, clearScheduledCompletion, scheduleCompletion, triggerImpact]);
+  }, [ambientSound, clearScheduledCompletion, triggerImpact]);
 
   const resetTimer = useCallback(() => {
     stopAmbientSound();
@@ -634,8 +678,6 @@ export function useFocusTimer({
     skipStage,
     dismissCompletion,
     scheduleCompletion,
-    clearScheduledCompletion,
     triggerImpact,
-    runningRef,
   };
 }

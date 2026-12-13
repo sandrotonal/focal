@@ -346,8 +346,9 @@ export function usePreferences() {
   }, [saveCurrentPreferences]);
 
   const recordCompletedSession = useCallback((addedMinutes: number) => {
-    const nextCompleted = completedSessions + 1;
-    const nextMinutes = totalFocusMinutes + addedMinutes;
+    // Read from the write-through ref so back-to-back completions can never compute from a stale render.
+    const nextCompleted = (latestPreferencesRef.current.completedSessions ?? 0) + 1;
+    const nextMinutes = (latestPreferencesRef.current.totalFocusMinutes ?? 0) + addedMinutes;
 
     const currentMonday = getMondayOfWeek();
     const day = new Date().getDay();
@@ -371,7 +372,7 @@ export function usePreferences() {
       weeklyHistory: nextWeeklyHistory,
       weeklyHistoryStartDate: currentMonday,
     });
-  }, [completedSessions, saveCurrentPreferences, totalFocusMinutes]);
+  }, [saveCurrentPreferences]);
 
   const handleTogglePomodoro = useCallback(() => {
     const nextPomodoro = !pomodoroEnabled;
@@ -382,11 +383,6 @@ export function usePreferences() {
     }
     void playTickSound();
   }, [hapticsEnabled, pomodoroEnabled, saveCurrentPreferences]);
-
-  const setPomodoroActive = useCallback((enabled: boolean) => {
-    setPomodoroEnabled(enabled);
-    saveCurrentPreferences({ pomodoroEnabled: enabled });
-  }, [saveCurrentPreferences]);
 
   const handleSelectSoundTone = useCallback((tone: SoundAlertTone) => {
     setSoundAlertTone(tone);
@@ -493,7 +489,6 @@ export function usePreferences() {
     ambientSound,
     flipToFocus,
     weeklyHistory,
-    saveCurrentPreferences,
     handleChangeDurationUnit,
     handleThemeChange,
     handleToggleLanguage,
@@ -501,8 +496,6 @@ export function usePreferences() {
     handleToggleSound,
     handleNotificationsToggle,
     handleTogglePomodoro,
-    setPomodoroActive,
-    setPomodoroEnabled: setPomodoroActive,
     handleSelectSoundTone,
     handleSelectAmbientSound,
     handleToggleFlipToFocus,
@@ -516,6 +509,5 @@ export function usePreferences() {
     handleDurationDraftChange,
     completeOnboarding,
     recordCompletedSession,
-    setLanguage,
   };
 }

@@ -64,6 +64,28 @@ const SOUND_ASSETS: Record<
 
 type SoundKey = keyof typeof SOUND_ASSETS;
 
+/**
+ * Per-asset playback trim. Every one-shot WAV is peak-normalised to -0.5 dBFS, so without a trim
+ * a UI tick is as loud as the completion chime. Values equalise measured RMS: cues sit around
+ * -17 dBFS, UI feedback far below, ambient beds around -24 dBFS.
+ */
+const NATIVE_VOLUME: Record<SoundKey, number> = {
+  tick: 0.12,
+  focusStart: 0.42,
+  focusComplete: 0.83,
+  focusCompleteCrystal: 0.83,
+  focusCompleteAurora: 0.78,
+  focusCompleteTibetan: 0.74,
+  focusCompleteClarity: 0.89,
+  focusCompleteMechanical: 0.8,
+  breakComplete: 0.5,
+  reset: 0.2,
+  ambientBrown: 0.39,
+  ambientRain: 0.53,
+  ambientStorm: 0.75,
+  ambientOcean: 0.74,
+};
+
 function getToneSoundKey(tone: SoundAlertTone): SoundKey {
   switch (tone) {
     case 'aurora':
@@ -108,7 +130,9 @@ async function ensureAudioMode(audio: typeof import('expo-audio')): Promise<void
     await audio.setAudioModeAsync({
       playsInSilentMode: true,
       interruptionMode: 'mixWithOthers',
-      shouldPlayInBackground: true,
+      // The app declares no background audio capability (App Store 2.5.4); completion while
+      // backgrounded is delivered by the scheduled local notification instead.
+      shouldPlayInBackground: false,
     });
     isAudioModeConfigured = true;
   } catch {
@@ -129,7 +153,7 @@ function getTickPlayer(audio: typeof import('expo-audio')): AudioPlayer | null {
     try {
       while (tickPlayerPool.length < TICK_POOL_SIZE) {
         const player = audio.createAudioPlayer(SOUND_ASSETS.tick);
-        player.volume = 1.0;
+        player.volume = NATIVE_VOLUME.tick;
         tickPlayerPool.push(player);
       }
     } catch {
@@ -149,7 +173,7 @@ function getOrCreatePlayer(audio: typeof import('expo-audio'), key: SoundKey): A
   }
   try {
     const player = audio.createAudioPlayer(SOUND_ASSETS[key]);
-    player.volume = 1.0;
+    player.volume = NATIVE_VOLUME[key];
     nativePlayerCache[key] = player;
     return player;
   } catch {
@@ -256,6 +280,11 @@ export function cleanupAudioEngine(): void {
   tickPlayerPool.length = 0;
   tickPoolIndex = 0;
 
+  for (const fadeId of activeFades) {
+    clearInterval(fadeId);
+  }
+  activeFades.clear();
+
   for (const key of Object.keys(nativePlayerCache) as SoundKey[]) {
     try {
       nativePlayerCache[key]?.remove();
@@ -265,7 +294,8 @@ export function cleanupAudioEngine(): void {
     delete nativePlayerCache[key];
   }
 
-  stopAmbientSound();
+  stopNativeAmbient(true);
+  stopWebAmbient();
 }
 
 /* ---------------- Web Audio Synthesis ---------------- */
@@ -286,6 +316,29 @@ function getWebAudioContext(): AudioContext | null {
   return webAudioCtx;
 }
 
+// Shared output stage for synthesised cues: fixed headroom plus a gentle compressor so stacked
+// partials and overlapping chime tails can never clip, and every cue lands at a consistent level.
+let webSfxBus: GainNode | null = null;
+
+function getSfxBus(ctx: AudioContext): AudioNode {
+  if (webSfxBus && webSfxBus.context === ctx) {
+    return webSfxBus;
+  }
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.value = -10;
+  compressor.knee.value = 12;
+  compressor.ratio.value = 3;
+  compressor.attack.value = 0.004;
+  compressor.release.value = 0.2;
+
+  const master = ctx.createGain();
+  master.gain.value = 0.9;
+  master.connect(compressor);
+  compressor.connect(ctx.destination);
+  webSfxBus = master;
+  return master;
+}
+
 function playWebTick(): void {
   try {
     const ctx = getWebAudioContext();
@@ -301,7 +354,7 @@ function playWebTick(): void {
     gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.0065);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getSfxBus(ctx));
 
     osc.start(ctx.currentTime);
     osc.stop(ctx.currentTime + 0.007);
@@ -328,7 +381,7 @@ function playWebFocusStart(): void {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getSfxBus(ctx));
 
     osc.start(now);
     osc.stop(now + 0.95);
@@ -345,9 +398,9 @@ function playWebCrystal(): void {
     const now = ctx.currentTime;
     // Ascending crystal-glass chime triad per Sound Design Brief: C#6, E6, G#6
     const notes = [
-      { freq: 1108.73, subFreq: 554.37, shimmerFreq: 2217.46, time: now, gain: 0.22, duration: 1.45 },
-      { freq: 1318.51, subFreq: 659.26, shimmerFreq: 2637.02, time: now + 0.15, gain: 0.24, duration: 1.35 },
-      { freq: 1661.22, subFreq: 830.61, shimmerFreq: 3322.44, time: now + 0.32, gain: 0.26, duration: 1.18 },
+      { freq: 1108.73, subFreq: 554.37, shimmerFreq: 2217.46, time: now, gain: 0.13, duration: 1.45 },
+      { freq: 1318.51, subFreq: 659.26, shimmerFreq: 2637.02, time: now + 0.15, gain: 0.14, duration: 1.35 },
+      { freq: 1661.22, subFreq: 830.61, shimmerFreq: 3322.44, time: now + 0.32, gain: 0.15, duration: 1.18 },
     ];
 
     notes.forEach(({ freq, subFreq, shimmerFreq, time, gain: maxGain, duration }) => {
@@ -372,7 +425,7 @@ function playWebCrystal(): void {
       osc.connect(gain);
       oscSub.connect(gain);
       oscShimmer.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(getSfxBus(ctx));
 
       osc.start(time);
       oscSub.start(time);
@@ -395,9 +448,9 @@ function playWebAurora(): void {
     const now = ctx.currentTime;
     // D Major celestial harmony: D5 -> A5 -> F#6
     const notes = [
-      { freq: 587.33, time: now, gain: 0.20, duration: 1.65 },
-      { freq: 880.00, time: now + 0.18, gain: 0.22, duration: 1.48 },
-      { freq: 1479.98, time: now + 0.38, gain: 0.25, duration: 1.30 },
+      { freq: 587.33, time: now, gain: 0.12, duration: 1.65 },
+      { freq: 880.00, time: now + 0.18, gain: 0.13, duration: 1.48 },
+      { freq: 1479.98, time: now + 0.38, gain: 0.15, duration: 1.30 },
     ];
 
     notes.forEach(({ freq, time, gain: maxGain, duration }) => {
@@ -417,7 +470,7 @@ function playWebAurora(): void {
 
       osc.connect(gain);
       oscSub.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(getSfxBus(ctx));
 
       osc.start(time);
       oscSub.start(time);
@@ -460,7 +513,7 @@ function playWebClarity(): void {
 
       osc.connect(gain);
       overtone.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(getSfxBus(ctx));
 
       osc.start(time);
       overtone.start(time);
@@ -495,13 +548,13 @@ function playWebTibetan(): void {
     osc3.frequency.setValueAtTime(1056, now);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.18, now + 0.025);
+    gain.gain.linearRampToValueAtTime(0.11, now + 0.025);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.5);
 
     osc1.connect(gain);
     osc2.connect(gain);
     osc3.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getSfxBus(ctx));
 
     osc1.start(now);
     osc2.start(now);
@@ -533,7 +586,7 @@ function playWebMechanical(): void {
     gain1.gain.linearRampToValueAtTime(0.14, now + 0.008);
     gain1.gain.exponentialRampToValueAtTime(0.0001, now + 1.4);
     osc1.connect(gain1);
-    gain1.connect(ctx.destination);
+    gain1.connect(getSfxBus(ctx));
     osc1.start(now);
     osc1.stop(now + 1.45);
 
@@ -543,7 +596,7 @@ function playWebMechanical(): void {
     gain2.gain.linearRampToValueAtTime(0.13, now + 0.128);
     gain2.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
     osc2.connect(gain2);
-    gain2.connect(ctx.destination);
+    gain2.connect(getSfxBus(ctx));
     osc2.start(now + 0.12);
     osc2.stop(now + 1.65);
   } catch {
@@ -576,7 +629,7 @@ function playWebBreakComplete(): void {
       gain.gain.exponentialRampToValueAtTime(0.0001, time + 1.0);
 
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(getSfxBus(ctx));
 
       osc.start(time);
       osc.stop(time + 1.05);
@@ -603,7 +656,7 @@ function playWebReset(): void {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
 
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getSfxBus(ctx));
 
     osc.start(now);
     osc.stop(now + 0.16);
@@ -815,17 +868,46 @@ function createOrganicRainFallbackBuffer(ctx: AudioContext): AudioBuffer {
   return buffer;
 }
 
+function retireWebAmbient(
+  ctx: AudioContext,
+  source: AudioBufferSourceNode,
+  gain: GainNode,
+  fadeSeconds: number
+): void {
+  try {
+    const now = ctx.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(gain.gain.value, now);
+    gain.gain.linearRampToValueAtTime(0.0001, now + fadeSeconds);
+  } catch {
+    // Safe fade
+  }
+  setTimeout(() => {
+    try {
+      source.stop();
+      source.disconnect();
+      gain.disconnect();
+    } catch {
+      // Safe stop
+    }
+  }, fadeSeconds * 1000 + 50);
+}
+
+const WEB_AMBIENT_GAIN: Record<AmbientSoundType, number> = {
+  none: 0,
+  brown: 0.22,
+  rain: 0.17,
+  storm: 0.25,
+  ocean: 0.24,
+};
+
 function playWebAmbientBuffer(ctx: AudioContext, buffer: AudioBuffer, type: AmbientSoundType): void {
   try {
-    if (webAmbientSource) {
-      try {
-        webAmbientSource.stop();
-        webAmbientSource.disconnect();
-      } catch {
-        // Safe cleanup
-      }
-      webAmbientSource = null;
+    if (webAmbientSource && webAmbientGain) {
+      retireWebAmbient(ctx, webAmbientSource, webAmbientGain, 0.4);
     }
+    webAmbientSource = null;
+    webAmbientGain = null;
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -847,7 +929,7 @@ function playWebAmbientBuffer(ctx: AudioContext, buffer: AudioBuffer, type: Ambi
     const gain = ctx.createGain();
     const now = ctx.currentTime;
     gain.gain.setValueAtTime(0.0001, now);
-    const targetVolume = type === 'brown' ? 0.22 : type === 'storm' ? 0.26 : 0.22;
+    const targetVolume = WEB_AMBIENT_GAIN[type];
     gain.gain.linearRampToValueAtTime(targetVolume, now + 1.2);
 
     source.connect(filter);
@@ -914,18 +996,7 @@ function stopWebAmbient(): void {
     }
     const ctx = getWebAudioContext();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    webAmbientGain.gain.setValueAtTime(webAmbientGain.gain.value, now);
-    webAmbientGain.gain.linearRampToValueAtTime(0.0001, now + 0.8);
-    const src = webAmbientSource;
-    setTimeout(() => {
-      try {
-        src.stop();
-        src.disconnect();
-      } catch {
-        // Safe stop
-      }
-    }, 850);
+    retireWebAmbient(ctx, webAmbientSource, webAmbientGain, 0.8);
     webAmbientSource = null;
     webAmbientGain = null;
     webAmbientType = 'none';
@@ -936,8 +1007,63 @@ function stopWebAmbient(): void {
   }
 }
 
+let ambientPreviewToken = 0;
+const AMBIENT_PREVIEW_MS = 2200;
+
 let nativeAmbientPlayer: AudioPlayer | null = null;
 let currentNativeAmbient: AmbientSoundType = 'none';
+
+const AMBIENT_FADE_IN_MS = 700;
+const AMBIENT_FADE_OUT_MS = 450;
+const FADE_STEP_MS = 50;
+const activeFades = new Set<ReturnType<typeof setInterval>>();
+
+function fadePlayerVolume(
+  player: AudioPlayer,
+  from: number,
+  to: number,
+  durationMs: number,
+  onDone?: () => void
+): void {
+  const steps = Math.max(1, Math.round(durationMs / FADE_STEP_MS));
+  let step = 0;
+  const fadeId = setInterval(() => {
+    step += 1;
+    try {
+      player.volume = from + ((to - from) * step) / steps;
+    } catch {
+      step = steps;
+    }
+    if (step >= steps) {
+      clearInterval(fadeId);
+      activeFades.delete(fadeId);
+      onDone?.();
+    }
+  }, FADE_STEP_MS);
+  activeFades.add(fadeId);
+}
+
+function releasePlayer(player: AudioPlayer): void {
+  try {
+    player.pause();
+    player.remove();
+  } catch {
+    // Player already released
+  }
+}
+
+function getAmbientKey(type: AmbientSoundType): SoundKey {
+  switch (type) {
+    case 'rain':
+      return 'ambientRain';
+    case 'storm':
+      return 'ambientStorm';
+    case 'ocean':
+      return 'ambientOcean';
+    default:
+      return 'ambientBrown';
+  }
+}
 
 function startNativeAmbient(type: AmbientSoundType): void {
   if (type === 'none' || !isSoundEnabled) {
@@ -954,16 +1080,12 @@ function startNativeAmbient(type: AmbientSoundType): void {
     }
     stopNativeAmbient();
 
-    let key: SoundKey = 'ambientBrown';
-    if (type === 'rain') key = 'ambientRain';
-    else if (type === 'storm') key = 'ambientStorm';
-    else if (type === 'ocean') key = 'ambientOcean';
-    else key = 'ambientBrown';
-
+    const key = getAmbientKey(type);
     const player = audio.createAudioPlayer(SOUND_ASSETS[key]);
     player.loop = true;
-    player.volume = 0.75;
+    player.volume = 0;
     player.play();
+    fadePlayerVolume(player, 0, NATIVE_VOLUME[key], AMBIENT_FADE_IN_MS);
     nativeAmbientPlayer = player;
     currentNativeAmbient = type;
   } catch {
@@ -971,24 +1093,33 @@ function startNativeAmbient(type: AmbientSoundType): void {
   }
 }
 
-function stopNativeAmbient(): void {
-  try {
-    if (nativeAmbientPlayer) {
-      nativeAmbientPlayer.pause();
-      nativeAmbientPlayer.remove();
-      nativeAmbientPlayer = null;
-    }
-    currentNativeAmbient = 'none';
-  } catch {
-    nativeAmbientPlayer = null;
-    currentNativeAmbient = 'none';
+function stopNativeAmbient(immediate = false): void {
+  const player = nativeAmbientPlayer;
+  nativeAmbientPlayer = null;
+  currentNativeAmbient = 'none';
+  if (!player) return;
+
+  if (immediate) {
+    releasePlayer(player);
+    return;
   }
+
+  let startVolume = 0;
+  try {
+    startVolume = player.volume;
+  } catch {
+    releasePlayer(player);
+    return;
+  }
+  fadePlayerVolume(player, startVolume, 0, AMBIENT_FADE_OUT_MS, () => releasePlayer(player));
 }
 
 /**
  * Start seamless looping ambient focus soundscape with smooth fade-in
  */
 export function startAmbientSound(type: AmbientSoundType): void {
+  // Any explicit start/stop supersedes a pending preview auto-stop.
+  ambientPreviewToken += 1;
   if (Platform.OS === 'web') {
     startWebAmbient(type);
   } else {
@@ -1000,6 +1131,7 @@ export function startAmbientSound(type: AmbientSoundType): void {
  * Stop ambient soundscape with smooth fade-out
  */
 export function stopAmbientSound(): void {
+  ambientPreviewToken += 1;
   if (Platform.OS === 'web') {
     stopWebAmbient();
   } else {
@@ -1016,9 +1148,13 @@ export function previewAmbientSound(type: AmbientSoundType): void {
     return;
   }
   startAmbientSound(type);
+  const token = ambientPreviewToken;
   setTimeout(() => {
-    stopAmbientSound();
-  }, 2200);
+    // Skip when a session (or another preview) took over the ambient channel meanwhile.
+    if (token === ambientPreviewToken) {
+      stopAmbientSound();
+    }
+  }, AMBIENT_PREVIEW_MS);
 }
 
 /**
@@ -1033,13 +1169,10 @@ export function preloadAmbientSounds(): void {
       void loadRealAmbientBuffer(ctx, 'ocean');
     }
   } else {
+    // Native ambient players are created on demand (rule 09: lazy allocation); only warm the session.
     const audio = getExpoAudio();
     if (!audio) return;
     void ensureAudioMode(audio);
-    getOrCreatePlayer(audio, 'ambientBrown');
-    getOrCreatePlayer(audio, 'ambientRain');
-    getOrCreatePlayer(audio, 'ambientStorm');
-    getOrCreatePlayer(audio, 'ambientOcean');
   }
 }
 

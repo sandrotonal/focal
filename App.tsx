@@ -552,9 +552,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
-  menuButtonPressed: {
-    opacity: 0.55,
-  },
   menuLine: {
     width: 24,
     height: 1,

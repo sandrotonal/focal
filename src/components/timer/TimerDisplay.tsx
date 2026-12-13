@@ -173,7 +173,7 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = React.memo(function Tim
           style={[styles.focusSurface, animatedCounterStyle]}
           accessible
           accessibilityRole="button"
-          accessibilityLabel={`${activeAriaLabel}. ${elapsedText}`}
+          accessibilityLabel={activeAriaLabel}
           accessibilityValue={{ text: elapsedText }}
           accessibilityHint={ariaHint}
           onAccessibilityTap={onToggleTimer}
