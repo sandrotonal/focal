@@ -23,8 +23,42 @@ export function isDeviceFaceDown(x: number, y: number, z: number): boolean {
 }
 
 /**
+ * Face-down hold tracking. Pure so the edge cases (re-arm after a finished session, debounce)
+ * are unit-testable without a sensor.
+ */
+export interface FlipTrackerState {
+  faceDownSince: number | null;
+  armed: boolean;
+}
+
+export function advanceFlipTracker(
+  state: FlipTrackerState,
+  isFaceDown: boolean,
+  isRunning: boolean,
+  now: number,
+  debounceMs: number
+): { state: FlipTrackerState; shouldStart: boolean } {
+  if (!isFaceDown) {
+    // Lifting the phone re-arms the trigger.
+    return { state: { faceDownSince: null, armed: true }, shouldStart: false };
+  }
+  if (isRunning || !state.armed) {
+    return { state: { faceDownSince: null, armed: state.armed }, shouldStart: false };
+  }
+  if (state.faceDownSince === null) {
+    return { state: { faceDownSince: now, armed: true }, shouldStart: false };
+  }
+  if (now - state.faceDownSince >= debounceMs) {
+    return { state: { faceDownSince: null, armed: false }, shouldStart: true };
+  }
+  return { state, shouldStart: false };
+}
+
+/**
  * Custom hook detecting physical face-down placement of the device on a flat surface.
  * When enabled and timer is idle, holding phone face-down for debounceMs triggers a start callback with haptic feedback.
+ * After a session ends the phone must be lifted once before it can trigger again, so a finished
+ * session never silently restarts while the phone is still resting face-down.
  */
 export function useFlipToFocus({
   enabled,
@@ -35,16 +69,16 @@ export function useFlipToFocus({
   const [internalFaceDown, setInternalFaceDown] = useState(false);
   const [isAvailable, setIsAvailable] = useState(false);
 
-  const faceDownStartRef = useRef<number | null>(null);
-  const hasTriggeredRef = useRef(false);
+  const trackerRef = useRef<FlipTrackerState>({ faceDownSince: null, armed: true });
   const isRunningRef = useRef(isRunning);
   const onTriggerStartRef = useRef(onTriggerStart);
 
   useEffect(() => {
+    const wasRunning = isRunningRef.current;
     isRunningRef.current = isRunning;
-    if (isRunning) {
-      hasTriggeredRef.current = false;
-      faceDownStartRef.current = null;
+    if (isRunning || wasRunning) {
+      // Started, or a session just ended: the phone must be lifted before the next face-down start.
+      trackerRef.current = { faceDownSince: null, armed: false };
     }
   }, [isRunning]);
 
@@ -54,8 +88,7 @@ export function useFlipToFocus({
 
   useEffect(() => {
     if (!enabled || Platform.OS === 'web') {
-      faceDownStartRef.current = null;
-      hasTriggeredRef.current = false;
+      trackerRef.current = { faceDownSince: null, armed: true };
       return;
     }
 
@@ -80,24 +113,18 @@ export function useFlipToFocus({
           const isFlatFaceDown = isDeviceFaceDown(x, y, z);
           setInternalFaceDown(isFlatFaceDown);
 
-          if (isFlatFaceDown) {
-            if (!isRunningRef.current && !hasTriggeredRef.current) {
-              const now = Date.now();
-              if (faceDownStartRef.current === null) {
-                faceDownStartRef.current = now;
-              } else if (now - faceDownStartRef.current >= debounceMs) {
-                hasTriggeredRef.current = true;
-                faceDownStartRef.current = null;
+          const result = advanceFlipTracker(
+            trackerRef.current,
+            isFlatFaceDown,
+            isRunningRef.current,
+            Date.now(),
+            debounceMs
+          );
+          trackerRef.current = result.state;
 
-                void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-                onTriggerStartRef.current();
-              }
-            }
-          } else {
-            faceDownStartRef.current = null;
-            if (!isRunningRef.current) {
-              hasTriggeredRef.current = false;
-            }
+          if (result.shouldStart) {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            onTriggerStartRef.current();
           }
         });
       } catch {

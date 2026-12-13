@@ -364,6 +364,7 @@ function FocusEngineScreen() {
       <OnboardingScreen
         colors={colors}
         initialLanguage={language}
+        onLanguageChange={handleToggleLanguage}
         onComplete={(p) => {
           completeOnboarding(p);
           void playFocusStartSound();
@@ -550,9 +551,6 @@ const styles = StyleSheet.create({
     height: 44,
     justifyContent: 'center',
     gap: 6,
-  },
-  menuButtonPressed: {
-    opacity: 0.55,
   },
   menuLine: {
     width: 24,
