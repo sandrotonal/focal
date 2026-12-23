@@ -10,6 +10,7 @@ import {
 import Animated, {
   runOnJS,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
@@ -58,6 +59,7 @@ export const AppleNotificationBanner: React.FC<AppleNotificationBannerProps> = R
   onDismiss,
 }) {
   const isDark = theme === 'dark';
+  const reduceMotion = Boolean(useReducedMotion());
   const [isRendered, setIsRendered] = useState(visible);
 
   const translateY = useSharedValue(-200);
@@ -71,9 +73,9 @@ export const AppleNotificationBanner: React.FC<AppleNotificationBannerProps> = R
             surface: 'rgba(29, 31, 36, 0.94)',
             border: 'rgba(255, 255, 255, 0.09)',
             textPrimary: '#FFFFFF',
-            textSecondary: 'rgba(235, 235, 245, 0.65)',
-            textMuted: 'rgba(235, 235, 245, 0.40)',
-            headerMeta: 'rgba(255, 255, 255, 0.72)',
+            textSecondary: 'rgba(235, 235, 245, 0.72)',
+            textMuted: 'rgba(235, 235, 245, 0.58)',
+            headerMeta: 'rgba(255, 255, 255, 0.80)',
             closeBg: 'rgba(255, 255, 255, 0.08)',
             closeIcon: 'rgba(255, 255, 255, 0.72)',
             actionBg: 'rgba(255, 255, 255, 0.09)',
@@ -84,9 +86,9 @@ export const AppleNotificationBanner: React.FC<AppleNotificationBannerProps> = R
             surface: 'rgba(244, 246, 249, 0.88)',
             border: 'rgba(0, 0, 0, 0.08)',
             textPrimary: '#1D1D1F',
-            textSecondary: 'rgba(60, 60, 67, 0.70)',
-            textMuted: 'rgba(60, 60, 67, 0.44)',
-            headerMeta: 'rgba(30, 30, 35, 0.75)',
+            textSecondary: 'rgba(29, 29, 31, 0.78)',
+            textMuted: 'rgba(60, 60, 67, 0.72)',
+            headerMeta: 'rgba(29, 29, 31, 0.82)',
             closeBg: 'rgba(0, 0, 0, 0.06)',
             closeIcon: 'rgba(60, 60, 67, 0.70)',
             actionBg: 'rgba(0, 0, 0, 0.06)',
@@ -97,30 +99,28 @@ export const AppleNotificationBanner: React.FC<AppleNotificationBannerProps> = R
   );
 
   const handleAction = useCallback(() => {
-    if (hapticsEnabled) {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (hapticsEnabled && Platform.OS !== 'web') {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     }
-    translateY.value = withTiming(-200, { duration: 160 });
-    opacity.value = withTiming(0, { duration: 140 }, (finished) => {
-      if (finished) {
-        runOnJS(setIsRendered)(false);
-      }
-    });
     onAction();
-    onDismiss();
-  }, [hapticsEnabled, onAction, onDismiss, opacity, translateY]);
+  }, [hapticsEnabled, onAction]);
 
   const handleDismiss = useCallback(() => {
-    if (hapticsEnabled) {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (hapticsEnabled && Platform.OS !== 'web') {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
     onDismiss();
   }, [hapticsEnabled, onDismiss]);
 
-  // Synchronize enter/exit transitions deterministically
+  // Synchronize enter/exit transitions deterministically (no double restart on isRendered change)
   useEffect(() => {
     if (visible) {
       setIsRendered(true);
+      if (reduceMotion) {
+        translateY.value = 0;
+        opacity.value = 1;
+        return;
+      }
       translateY.value = -200;
       opacity.value = 0;
       translateY.value = withSpring(0, {
@@ -129,15 +129,21 @@ export const AppleNotificationBanner: React.FC<AppleNotificationBannerProps> = R
         mass: 0.85,
       });
       opacity.value = withTiming(1, { duration: 200 });
-    } else if (isRendered) {
-      translateY.value = withTiming(-200, { duration: 220 });
-      opacity.value = withTiming(0, { duration: 180 }, (finished) => {
+    } else {
+      if (reduceMotion) {
+        translateY.value = -200;
+        opacity.value = 0;
+        setIsRendered(false);
+        return;
+      }
+      translateY.value = withTiming(-200, { duration: 200 });
+      opacity.value = withTiming(0, { duration: 200 }, (finished) => {
         if (finished) {
           runOnJS(setIsRendered)(false);
         }
       });
     }
-  }, [isRendered, opacity, translateY, visible]);
+  }, [opacity, reduceMotion, translateY, visible]);
 
   // Safe auto-dismiss after 10 seconds of user inactivity
   useEffect(() => {
@@ -159,14 +165,17 @@ export const AppleNotificationBanner: React.FC<AppleNotificationBannerProps> = R
         })
         .onEnd((event) => {
           if (event.translationY < -24 || event.velocityY < -240) {
-            translateY.value = withTiming(-200, { duration: 180 }, () => {
-              runOnJS(handleDismiss)();
+            opacity.value = withTiming(0, { duration: 180 });
+            translateY.value = withTiming(-200, { duration: 180 }, (finished) => {
+              if (finished) {
+                runOnJS(handleDismiss)();
+              }
             });
           } else {
             translateY.value = withSpring(0, { damping: 22, stiffness: 320 });
           }
         }),
-    [handleDismiss, translateY]
+    [handleDismiss, opacity, translateY]
   );
 
   const bannerAnimatedStyle = useAnimatedStyle(() => ({
@@ -231,18 +240,26 @@ export const AppleNotificationBanner: React.FC<AppleNotificationBannerProps> = R
                 accessibilityLabel="Focal Logo"
               />
 
-              <Text style={[styles.appName, { color: tokens.headerMeta }]}>
+              <Text
+                style={[styles.appName, { color: tokens.headerMeta }]}
+                maxFontSizeMultiplier={1.2}
+              >
                 {appName.toUpperCase()}
               </Text>
               <Text style={[styles.bullet, { color: tokens.textMuted }]}>•</Text>
-              <Text style={[styles.timeText, { color: tokens.textMuted }]}>{timeText}</Text>
+              <Text
+                style={[styles.timeText, { color: tokens.textMuted }]}
+                maxFontSizeMultiplier={1.2}
+              >
+                {timeText}
+              </Text>
             </View>
 
             {/* Subtle Minimal Close Button */}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={dismissText}
-              hitSlop={10}
+              hitSlop={12}
               onPress={handleDismiss}
               style={({ pressed }) => [
                 styles.closeButton,
@@ -264,10 +281,18 @@ export const AppleNotificationBanner: React.FC<AppleNotificationBannerProps> = R
           {/* Content & Action Row */}
           <View style={styles.contentRow}>
             <View style={styles.textContent}>
-              <Text style={[styles.title, { color: tokens.textPrimary }]} numberOfLines={1}>
+              <Text
+                style={[styles.title, { color: tokens.textPrimary }]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.2}
+              >
                 {title}
               </Text>
-              <Text style={[styles.body, { color: tokens.textSecondary }]} numberOfLines={2}>
+              <Text
+                style={[styles.body, { color: tokens.textSecondary }]}
+                numberOfLines={2}
+                maxFontSizeMultiplier={1.2}
+              >
                 {body}
               </Text>
             </View>
@@ -276,6 +301,7 @@ export const AppleNotificationBanner: React.FC<AppleNotificationBannerProps> = R
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={actionText}
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
               onPress={handleAction}
               style={({ pressed }) => [
                 styles.actionButton,
@@ -286,7 +312,10 @@ export const AppleNotificationBanner: React.FC<AppleNotificationBannerProps> = R
                 pressed && styles.actionButtonPressed,
               ]}
             >
-              <Text style={[styles.actionButtonText, { color: tokens.actionText }]}>
+              <Text
+                style={[styles.actionButtonText, { color: tokens.actionText }]}
+                maxFontSizeMultiplier={1.2}
+              >
                 {actionText}
               </Text>
             </Pressable>

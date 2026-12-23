@@ -72,12 +72,12 @@ type SoundKey = keyof typeof SOUND_ASSETS;
 const NATIVE_VOLUME: Record<SoundKey, number> = {
   tick: 0.12,
   focusStart: 0.42,
-  focusComplete: 0.83,
-  focusCompleteCrystal: 0.83,
-  focusCompleteAurora: 0.78,
-  focusCompleteTibetan: 0.74,
-  focusCompleteClarity: 0.89,
-  focusCompleteMechanical: 0.8,
+  focusComplete: 0.85,
+  focusCompleteCrystal: 0.85,
+  focusCompleteAurora: 0.85,
+  focusCompleteTibetan: 0.85,
+  focusCompleteClarity: 0.85,
+  focusCompleteMechanical: 0.85,
   breakComplete: 0.5,
   reset: 0.2,
   ambientBrown: 0.39,
@@ -573,32 +573,41 @@ function playWebMechanical(): void {
     if (!ctx) return;
 
     const now = ctx.currentTime;
+    // Crisp watchmaker escapement double-chime matching focus_complete_mechanical.wav
+    const strikes = [
+      { freq: 987.77, time: now, duration: 0.9, gain: 0.14 },
+      { freq: 1479.98, time: now + 0.11, duration: 1.2, gain: 0.14 },
+    ];
 
-    // Crystal Harp: A5 (880Hz) -> E6 (1318.5Hz) airy glissando
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const gain1 = ctx.createGain();
-    const gain2 = ctx.createGain();
+    strikes.forEach(({ freq, time, duration, gain: maxGain }) => {
+      const osc = ctx.createOscillator();
+      const partial = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const partialGain = ctx.createGain();
 
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(880, now);
-    gain1.gain.setValueAtTime(0.0001, now);
-    gain1.gain.linearRampToValueAtTime(0.14, now + 0.008);
-    gain1.gain.exponentialRampToValueAtTime(0.0001, now + 1.4);
-    osc1.connect(gain1);
-    gain1.connect(getSfxBus(ctx));
-    osc1.start(now);
-    osc1.stop(now + 1.45);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, time);
+      partial.type = 'sine';
+      partial.frequency.setValueAtTime(freq * 2.41, time);
 
-    osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(1318.5, now + 0.12);
-    gain2.gain.setValueAtTime(0.0001, now + 0.12);
-    gain2.gain.linearRampToValueAtTime(0.13, now + 0.128);
-    gain2.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
-    osc2.connect(gain2);
-    gain2.connect(getSfxBus(ctx));
-    osc2.start(now + 0.12);
-    osc2.stop(now + 1.65);
+      gain.gain.setValueAtTime(0.0001, time);
+      gain.gain.linearRampToValueAtTime(maxGain, time + 0.0025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+
+      partialGain.gain.setValueAtTime(0.0001, time);
+      partialGain.gain.linearRampToValueAtTime(maxGain * 0.34, time + 0.0025);
+      partialGain.gain.exponentialRampToValueAtTime(0.0001, time + duration * 0.4);
+
+      osc.connect(gain);
+      partial.connect(partialGain);
+      partialGain.connect(getSfxBus(ctx));
+      gain.connect(getSfxBus(ctx));
+
+      osc.start(time);
+      partial.start(time);
+      osc.stop(time + duration + 0.05);
+      partial.stop(time + duration * 0.42);
+    });
   } catch {
     // safe fallback
   }

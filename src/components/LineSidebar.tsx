@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { ApplePressable } from './ui/ApplePressable';
 import Animated, {
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
@@ -27,15 +28,18 @@ export const LineSidebar: React.FC<LineSidebarProps> = React.memo(function LineS
   onSelect,
   colors,
 }) {
+  const reducedMotion = useReducedMotion();
   const activePosition = useSharedValue(activeIndex);
 
   useEffect(() => {
-    activePosition.value = withSpring(activeIndex, {
-      damping: 20,
-      stiffness: 240,
-      mass: 0.65,
-    });
-  }, [activeIndex, activePosition]);
+    activePosition.value = reducedMotion
+      ? activeIndex
+      : withSpring(activeIndex, {
+          damping: 20,
+          stiffness: 240,
+          mass: 0.65,
+        });
+  }, [activeIndex, activePosition, reducedMotion]);
 
   const activeMarkerStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: activePosition.value * ITEM_HEIGHT }],

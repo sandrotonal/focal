@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
 
 import {
@@ -19,7 +19,13 @@ import {
   previewToneSound,
   setSoundEnabled as setSoundEngineEnabled,
 } from '../audio/soundEngine';
-import { requestNotificationPermission } from '../notifications/notifications';
+import {
+  getNotificationPermissionStatus,
+  openNotificationSettings,
+  requestNotificationPermission,
+  syncDailyFocusReminders,
+} from '../notifications/notifications';
+import { translations } from '../i18n/translations';
 import { getMondayOfWeek } from '../utils/date';
 
 function getInitialPreferences(): FocusPreferences {
@@ -33,12 +39,15 @@ function getInitialPreferences(): FocusPreferences {
       theme: 'dark',
       language: 'tr',
       notificationsEnabled: false,
+      dailyReminderEnabled: false,
+      dailyReminderHours: [9, 14],
       hapticsEnabled: true,
       soundEnabled: true,
       onboardingCompleted: false,
       completedSessions: 0,
       totalFocusMinutes: 0,
       pomodoroEnabled: false,
+      pomodoroAutoAdvance: false,
       pomodoroCycle: 1,
       pomodoroFocusMinutes: 25,
       pomodoroShortBreakMinutes: 5,
@@ -46,6 +55,7 @@ function getInitialPreferences(): FocusPreferences {
       soundAlertTone: 'crystal',
       ambientSound: 'none',
       flipToFocus: false,
+      keepAwake: true,
       weeklyHistory: [0, 0, 0, 0, 0, 0, 0],
     };
   }
@@ -67,10 +77,15 @@ export function usePreferences() {
   const [language, setLanguage] = useState<Language>(initial.language ?? 'tr');
   const [hapticsEnabled, setHapticsEnabled] = useState(initial.hapticsEnabled ?? true);
   const [notificationsEnabled, setNotificationsEnabled] = useState(initial.notificationsEnabled ?? false);
+  const [dailyReminderEnabled, setDailyReminderEnabled] = useState(initial.dailyReminderEnabled ?? false);
+  const [dailyReminderHours, setDailyReminderHours] = useState<number[]>(
+    initial.dailyReminderHours ?? [9, 14]
+  );
   const [soundEnabled, setSoundEnabled] = useState(initial.soundEnabled ?? true);
   const [completedSessions, setCompletedSessions] = useState(initial.completedSessions ?? 0);
   const [totalFocusMinutes, setTotalFocusMinutes] = useState(initial.totalFocusMinutes ?? 0);
   const [pomodoroEnabled, setPomodoroEnabled] = useState(initial.pomodoroEnabled ?? false);
+  const [pomodoroAutoAdvance, setPomodoroAutoAdvance] = useState(initial.pomodoroAutoAdvance ?? false);
   const [pomodoroCycle, setPomodoroCycle] = useState(initial.pomodoroCycle ?? 1);
   const [pomodoroFocusMinutes, setPomodoroFocusMinutesState] = useState(
     initial.pomodoroFocusMinutes ?? 25
@@ -84,6 +99,7 @@ export function usePreferences() {
   const [soundAlertTone, setSoundAlertTone] = useState<SoundAlertTone>(initial.soundAlertTone ?? 'crystal');
   const [ambientSound, setAmbientSound] = useState<AmbientSoundType>(initial.ambientSound ?? 'none');
   const [flipToFocus, setFlipToFocus] = useState<boolean>(initial.flipToFocus ?? false);
+  const [keepAwake, setKeepAwake] = useState<boolean>(initial.keepAwake ?? true);
   const [weeklyHistory, setWeeklyHistory] = useState<number[]>(
     initial.weeklyHistory ?? [0, 0, 0, 0, 0, 0, 0]
   );
@@ -96,12 +112,15 @@ export function usePreferences() {
     theme,
     language,
     notificationsEnabled,
+    dailyReminderEnabled,
+    dailyReminderHours,
     hapticsEnabled,
     soundEnabled,
     onboardingCompleted,
     completedSessions,
     totalFocusMinutes,
     pomodoroEnabled,
+    pomodoroAutoAdvance,
     pomodoroCycle,
     pomodoroFocusMinutes,
     pomodoroShortBreakMinutes,
@@ -109,6 +128,7 @@ export function usePreferences() {
     soundAlertTone,
     ambientSound,
     flipToFocus,
+    keepAwake,
     weeklyHistory,
   });
 
@@ -131,10 +151,13 @@ export function usePreferences() {
         setLanguage(loaded.language);
         setHapticsEnabled(loaded.hapticsEnabled);
         setNotificationsEnabled(loaded.notificationsEnabled);
+        setDailyReminderEnabled(loaded.dailyReminderEnabled ?? false);
+        setDailyReminderHours(loaded.dailyReminderHours ?? [9, 14]);
         setSoundEnabled(loaded.soundEnabled);
         setCompletedSessions(loaded.completedSessions);
         setTotalFocusMinutes(loaded.totalFocusMinutes);
         setPomodoroEnabled(loaded.pomodoroEnabled);
+        setPomodoroAutoAdvance(loaded.pomodoroAutoAdvance ?? false);
         setPomodoroCycle(loaded.pomodoroCycle);
         setPomodoroFocusMinutesState(loaded.pomodoroFocusMinutes ?? 25);
         setPomodoroShortBreakMinutesState(loaded.pomodoroShortBreakMinutes);
@@ -142,6 +165,7 @@ export function usePreferences() {
         setSoundAlertTone(loaded.soundAlertTone);
         setAmbientSound(loaded.ambientSound ?? 'none');
         setFlipToFocus(loaded.flipToFocus ?? false);
+        setKeepAwake(loaded.keepAwake ?? true);
 
         const currentMonday = getMondayOfWeek();
         const isNewWeek = Boolean(loaded.weeklyHistoryStartDate && loaded.weeklyHistoryStartDate !== currentMonday);
@@ -184,6 +208,17 @@ export function usePreferences() {
     setSoundEngineEnabled(soundEnabled);
   }, [soundEnabled]);
 
+  useEffect(() => {
+    if (!isPreferencesLoaded) return;
+    const copy = translations[language].notifications;
+    void syncDailyFocusReminders(
+      notificationsEnabled && dailyReminderEnabled,
+      dailyReminderHours,
+      copy.dailyTitle,
+      copy.dailyBody
+    );
+  }, [dailyReminderEnabled, dailyReminderHours, isPreferencesLoaded, language, notificationsEnabled]);
+
   const handleChangeDurationUnit = useCallback((unit: DurationUnit) => {
     setDurationUnit(unit);
     setDurationDraft(unit === 'seconds' ? String(sessionSeconds) : String(sessionMinutes));
@@ -214,6 +249,30 @@ export function usePreferences() {
     void playTickSound();
   }, [hapticsEnabled, language, saveCurrentPreferences]);
 
+  const handleToggleDailyReminder = useCallback(() => {
+    const nextVal = !dailyReminderEnabled;
+    setDailyReminderEnabled(nextVal);
+    saveCurrentPreferences({ dailyReminderEnabled: nextVal });
+    if (hapticsEnabled) {
+      void Haptics.selectionAsync();
+    }
+    void playTickSound();
+  }, [dailyReminderEnabled, hapticsEnabled, saveCurrentPreferences]);
+
+  const handleToggleDailyReminderHour = useCallback((hour: number) => {
+    const exists = dailyReminderHours.includes(hour);
+    const nextHours = exists
+      ? dailyReminderHours.filter((h) => h !== hour)
+      : [...dailyReminderHours, hour].sort((a, b) => a - b);
+    const safeHours = nextHours.length > 0 ? nextHours : [hour];
+    setDailyReminderHours(safeHours);
+    saveCurrentPreferences({ dailyReminderHours: safeHours });
+    if (hapticsEnabled) {
+      void Haptics.selectionAsync();
+    }
+    void playTickSound();
+  }, [dailyReminderHours, hapticsEnabled, saveCurrentPreferences]);
+
   const handleToggleHaptics = useCallback(() => {
     const nextHapticsEnabled = !hapticsEnabled;
     setHapticsEnabled(nextHapticsEnabled);
@@ -242,7 +301,8 @@ export function usePreferences() {
   ) => {
     if (notificationsEnabled) {
       setNotificationsEnabled(false);
-      saveCurrentPreferences({ notificationsEnabled: false });
+      setDailyReminderEnabled(false);
+      saveCurrentPreferences({ notificationsEnabled: false, dailyReminderEnabled: false });
       if (hapticsEnabled) {
         void Haptics.selectionAsync();
       }
@@ -267,13 +327,37 @@ export function usePreferences() {
       }
       setNotificationsEnabled(false);
       saveCurrentPreferences({ notificationsEnabled: false });
+      if (Platform.OS !== 'web') {
+        const copy = translations[language].drawer.sections;
+        Alert.alert(copy.permissionDeniedTitle, copy.permissionDeniedBody, [
+          { text: copy.cancel, style: 'cancel' },
+          { text: copy.openSettings, onPress: () => openNotificationSettings() },
+        ]);
+      }
       return false;
     } catch {
       setNotificationsEnabled(false);
       saveCurrentPreferences({ notificationsEnabled: false });
       return false;
     }
-  }, [hapticsEnabled, notificationsEnabled, saveCurrentPreferences]);
+  }, [hapticsEnabled, language, notificationsEnabled, saveCurrentPreferences]);
+
+  // Reconcile OS-level notification permission revocation when returning to foreground
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && latestPreferencesRef.current.notificationsEnabled) {
+        void getNotificationPermissionStatus().then((granted) => {
+          if (!granted) {
+            setNotificationsEnabled(false);
+            setDailyReminderEnabled(false);
+            saveCurrentPreferences({ notificationsEnabled: false, dailyReminderEnabled: false });
+          }
+        });
+      }
+    });
+    return () => sub.remove();
+  }, [saveCurrentPreferences]);
 
   const selectPreset = useCallback((value: number) => {
     setPomodoroEnabled(false);
@@ -301,7 +385,7 @@ export function usePreferences() {
 
     setPomodoroEnabled(false);
     if (durationUnit === 'seconds') {
-      const clamped = Math.min(3600, Math.max(1, parsed));
+      const clamped = Math.min(3600, Math.max(5, parsed));
       setSessionSeconds(clamped);
       setDurationDraft(String(clamped));
       saveCurrentPreferences({ sessionSeconds: clamped, pomodoroEnabled: false });
@@ -338,6 +422,7 @@ export function usePreferences() {
       }
       if (prefs.soundEnabled !== undefined) {
         setSoundEnabled(prefs.soundEnabled);
+        setSoundEngineEnabled(prefs.soundEnabled);
       }
       saveCurrentPreferences({ ...prefs, onboardingCompleted: true });
     } else {
@@ -384,6 +469,29 @@ export function usePreferences() {
     void playTickSound();
   }, [hapticsEnabled, pomodoroEnabled, saveCurrentPreferences]);
 
+  const handleSetFocusMode = useCallback((mode: 'standard' | 'pomodoro') => {
+    const nextPomodoro = mode === 'pomodoro';
+    if (nextPomodoro === pomodoroEnabled) {
+      return;
+    }
+    setPomodoroEnabled(nextPomodoro);
+    saveCurrentPreferences({ pomodoroEnabled: nextPomodoro });
+    if (hapticsEnabled) {
+      void Haptics.selectionAsync();
+    }
+    void playTickSound();
+  }, [hapticsEnabled, pomodoroEnabled, saveCurrentPreferences]);
+
+  const handleTogglePomodoroAutoAdvance = useCallback(() => {
+    const nextVal = !pomodoroAutoAdvance;
+    setPomodoroAutoAdvance(nextVal);
+    saveCurrentPreferences({ pomodoroAutoAdvance: nextVal });
+    if (hapticsEnabled) {
+      void Haptics.selectionAsync();
+    }
+    void playTickSound();
+  }, [hapticsEnabled, pomodoroAutoAdvance, saveCurrentPreferences]);
+
   const handleSelectSoundTone = useCallback((tone: SoundAlertTone) => {
     setSoundAlertTone(tone);
     saveCurrentPreferences({ soundAlertTone: tone });
@@ -420,7 +528,7 @@ export function usePreferences() {
   }, [hapticsEnabled, saveCurrentPreferences]);
 
   const setPomodoroLongBreakMinutes = useCallback((m: number) => {
-    const clamped = Math.max(1, Math.min(60, Math.round(m)));
+    const clamped = Math.max(1, Math.min(120, Math.round(m)));
     setPomodoroLongBreakMinutesState(clamped);
     saveCurrentPreferences({ pomodoroLongBreakMinutes: clamped });
     if (hapticsEnabled) {
@@ -466,6 +574,34 @@ export function usePreferences() {
     void playTickSound();
   }, [flipToFocus, hapticsEnabled, saveCurrentPreferences]);
 
+  const handleToggleKeepAwake = useCallback(() => {
+    const nextVal = !keepAwake;
+    setKeepAwake(nextVal);
+    saveCurrentPreferences({ keepAwake: nextVal });
+    if (hapticsEnabled && Platform.OS !== 'web') {
+      void Haptics.selectionAsync();
+    }
+    void playTickSound();
+  }, [hapticsEnabled, keepAwake, saveCurrentPreferences]);
+
+  const resetStatistics = useCallback(() => {
+    const emptyWeek = [0, 0, 0, 0, 0, 0, 0];
+    const currentMonday = getMondayOfWeek();
+    setCompletedSessions(0);
+    setTotalFocusMinutes(0);
+    setWeeklyHistory(emptyWeek);
+    saveCurrentPreferences({
+      completedSessions: 0,
+      totalFocusMinutes: 0,
+      weeklyHistory: emptyWeek,
+      weeklyHistoryStartDate: currentMonday,
+    });
+    if (hapticsEnabled && Platform.OS !== 'web') {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    }
+    void playTickSound();
+  }, [hapticsEnabled, saveCurrentPreferences]);
+
   return {
     isPreferencesLoaded,
     onboardingCompleted,
@@ -477,10 +613,13 @@ export function usePreferences() {
     language,
     hapticsEnabled,
     notificationsEnabled,
+    dailyReminderEnabled,
+    dailyReminderHours,
     soundEnabled,
     completedSessions,
     totalFocusMinutes,
     pomodoroEnabled,
+    pomodoroAutoAdvance,
     pomodoroCycle,
     pomodoroFocusMinutes,
     pomodoroShortBreakMinutes,
@@ -488,6 +627,7 @@ export function usePreferences() {
     soundAlertTone,
     ambientSound,
     flipToFocus,
+    keepAwake,
     weeklyHistory,
     handleChangeDurationUnit,
     handleThemeChange,
@@ -495,10 +635,16 @@ export function usePreferences() {
     handleToggleHaptics,
     handleToggleSound,
     handleNotificationsToggle,
+    handleToggleDailyReminder,
+    handleToggleDailyReminderHour,
     handleTogglePomodoro,
+    handleSetFocusMode,
+    handleTogglePomodoroAutoAdvance,
     handleSelectSoundTone,
     handleSelectAmbientSound,
     handleToggleFlipToFocus,
+    handleToggleKeepAwake,
+    resetStatistics,
     setPomodoroCycle: handleSetPomodoroCycle,
     setPomodoroFocusMinutes,
     setPomodoroShortBreakMinutes,

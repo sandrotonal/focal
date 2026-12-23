@@ -35,4 +35,15 @@ describe('i18n translations', () => {
     expect(translations.tr.onboarding.slide4.title).toBeTruthy();
     expect(translations.en.onboarding.slide4.title).toBeTruthy();
   });
+
+  it('contains the 4 simplified drawer menu labels in both locales', () => {
+    expect(translations.tr.drawer.menu.focusRhythm).toBeTruthy();
+    expect(translations.tr.drawer.menu.soundHaptics).toBeTruthy();
+    expect(translations.tr.drawer.menu.appearanceLanguage).toBeTruthy();
+    expect(translations.tr.drawer.menu.activity).toBeTruthy();
+    expect(translations.en.drawer.menu.focusRhythm).toBeTruthy();
+    expect(translations.en.drawer.menu.soundHaptics).toBeTruthy();
+    expect(translations.en.drawer.menu.appearanceLanguage).toBeTruthy();
+    expect(translations.en.drawer.menu.activity).toBeTruthy();
+  });
 });

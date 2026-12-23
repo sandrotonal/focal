@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import {
+  Alert,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,9 +12,12 @@ import {
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  FadeIn,
+  FadeOut,
   interpolate,
   runOnJS,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
@@ -20,6 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LineSidebar } from './LineSidebar';
 import { ApplePressable } from './ui/ApplePressable';
+import { ModeSegmentedControl } from './ui/ModeSegmentedControl';
 import { ModernSwitch } from './ui/ModernSwitch';
 import { RhythmOptionWheel, type RhythmPreset } from './ui/RhythmOptionWheel';
 import Svg, { Path } from 'react-native-svg';
@@ -47,8 +53,11 @@ export type FocusDrawerProps = {
   language: Language;
   hapticsEnabled: boolean;
   notificationsEnabled: boolean;
+  dailyReminderEnabled?: boolean;
+  dailyReminderHours?: number[];
   soundEnabled: boolean;
   pomodoroEnabled: boolean;
+  pomodoroAutoAdvance?: boolean;
   pomodoroCycle?: number;
   pomodoroFocusMinutes?: number;
   pomodoroShortBreakMinutes?: number;
@@ -56,6 +65,7 @@ export type FocusDrawerProps = {
   soundAlertTone: SoundAlertTone;
   ambientSound?: AmbientSoundType;
   flipToFocus?: boolean;
+  keepAwake?: boolean;
   completedSessions: number;
   totalFocusMinutes: number;
   weeklyHistory?: number[];
@@ -70,14 +80,19 @@ export type FocusDrawerProps = {
   onToggleLanguage: () => void;
   onToggleHaptics: () => void;
   onToggleNotifications: () => void;
+  onToggleDailyReminder?: () => void;
+  onToggleDailyReminderHour?: (hour: number) => void;
   onToggleSound: () => void;
-  onTogglePomodoro: () => void;
+  onSetFocusMode: (mode: 'standard' | 'pomodoro') => void;
+  onTogglePomodoroAutoAdvance?: () => void;
   onSelectPomodoroPreset?: (focus: number, shortM: number, longM: number) => void;
   onSelectShortBreak?: (mins: number) => void;
   onSelectLongBreak?: (mins: number) => void;
   onSelectSoundTone: (tone: SoundAlertTone) => void;
   onSelectAmbientSound?: (sound: AmbientSoundType) => void;
   onToggleFlipToFocus?: () => void;
+  onToggleKeepAwake?: () => void;
+  onResetStats?: () => void;
 };
 
 export const FocusDrawer = React.memo(function FocusDrawer({
@@ -92,8 +107,11 @@ export const FocusDrawer = React.memo(function FocusDrawer({
   language,
   hapticsEnabled,
   notificationsEnabled,
+  dailyReminderEnabled = false,
+  dailyReminderHours = [9, 14],
   soundEnabled,
   pomodoroEnabled,
+  pomodoroAutoAdvance = false,
   pomodoroFocusMinutes = 25,
   pomodoroShortBreakMinutes = 5,
   pomodoroLongBreakMinutes = 15,
@@ -111,44 +129,72 @@ export const FocusDrawer = React.memo(function FocusDrawer({
   onToggleLanguage,
   onToggleHaptics,
   onToggleNotifications,
+  onToggleDailyReminder,
+  onToggleDailyReminderHour,
   onToggleSound,
-  onTogglePomodoro,
+  onSetFocusMode,
+  onTogglePomodoroAutoAdvance,
   onSelectPomodoroPreset,
   onSelectShortBreak,
   onSelectLongBreak,
   onSelectSoundTone,
   onSelectAmbientSound,
   onToggleFlipToFocus,
+  keepAwake = true,
+  onToggleKeepAwake,
+  onResetStats,
   completedSessions,
   totalFocusMinutes,
   weeklyHistory = [0, 0, 0, 0, 0, 0, 0],
 }: FocusDrawerProps) {
   const insets = useSafeAreaInsets();
+  const reduceMotion = Boolean(useReducedMotion());
   const translateX = useSharedValue(-drawerWidth);
   const t = translations[language];
 
+  const handleConfirmResetStats = useCallback(() => {
+    if (!onResetStats) return;
+    if (Platform.OS === 'web') {
+      onResetStats();
+      return;
+    }
+    Alert.alert(
+      t.drawer.sections.resetStatsConfirmTitle,
+      t.drawer.sections.resetStatsConfirmBody,
+      [
+        { text: t.drawer.sections.cancel, style: 'cancel' },
+        {
+          text: t.drawer.sections.confirm,
+          style: 'destructive',
+          onPress: onResetStats,
+        },
+      ]
+    );
+  }, [onResetStats, t.drawer.sections]);
+
   const menuItems = useMemo(
     () => [
-      t.drawer.menu.focus,
-      t.drawer.menu.duration,
-      t.drawer.menu.pomodoro,
-      t.drawer.menu.theme,
-      t.drawer.menu.notifications,
-      t.drawer.menu.haptics,
-      t.drawer.menu.sound,
-      t.drawer.menu.language,
+      t.drawer.menu.focusRhythm,
+      t.drawer.menu.soundHaptics,
+      t.drawer.menu.appearanceLanguage,
+      t.drawer.menu.activity,
     ],
     [t]
   );
 
   useEffect(() => {
+    const target = visible ? 0 : -drawerWidth;
+    if (reduceMotion) {
+      translateX.value = target;
+      return;
+    }
     translateX.value = withSpring(
-      visible ? 0 : -drawerWidth,
+      target,
       visible
         ? { damping: 25, stiffness: 260, mass: 0.85 }
         : { damping: 28, stiffness: 320, mass: 0.7 }
     );
-  }, [drawerWidth, translateX, visible]);
+  }, [drawerWidth, reduceMotion, translateX, visible]);
 
   const drawerStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
@@ -175,8 +221,10 @@ export const FocusDrawer = React.memo(function FocusDrawer({
             translateX.value = withSpring(
               -drawerWidth,
               { damping: 26, stiffness: 280, velocity: event.velocityX },
-              () => {
-                runOnJS(onClose)();
+              (finished) => {
+                if (finished) {
+                  runOnJS(onClose)();
+                }
               }
             );
           } else {
@@ -308,6 +356,8 @@ export const FocusDrawer = React.memo(function FocusDrawer({
                 { paddingBottom: insets.bottom + 48 },
               ]}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              automaticallyAdjustKeyboardInsets
               bounces={true}
             >
               <LineSidebar
@@ -317,161 +367,369 @@ export const FocusDrawer = React.memo(function FocusDrawer({
                 colors={colors}
               />
 
-            {activeIndex === 0 && (
-              <View style={styles.drawerSummary}>
-                <View style={styles.summaryRow}>
-                  <View style={styles.summaryBlock}>
-                    <Text style={[styles.summaryValue, { color: colors.primary }]}>{completedSessions}</Text>
-                    <Text style={[styles.summaryLabel, { color: colors.muted }]}>{t.drawer.stats.sessions}</Text>
-                  </View>
-                  <View style={[styles.summaryDivider, { backgroundColor: colors.hairline }]} />
-                  <View style={styles.summaryBlock}>
-                    <Text style={[styles.summaryValue, { color: colors.primary }]}>{totalFocusMinutes}</Text>
-                    <Text style={[styles.summaryLabel, { color: colors.muted }]}>{t.drawer.stats.minutes}</Text>
-                  </View>
-                </View>
+              <View style={[styles.drawerRule, { backgroundColor: colors.hairline }]} />
 
-                {/* Minimalist 7-Day Weekly Rhythm (Apple / Dieter Rams 1px hairlines) */}
-                <View style={styles.weeklyRhythmContainer}>
-                  <View style={styles.weeklyBarsRow}>
-                    {weekDayLabels.map((dayLabel, index) => {
-                      const isToday = index === currentDayIndex;
-                      const dayMinutes = weeklyHistory[index] ?? 0;
-                      // Proportional micro-fill based on authentic weekly history (60m = 36px full bar, 0m = 3px baseline tick)
-                      const barHeight = dayMinutes > 0
-                        ? Math.min(36, Math.max(6, Math.round((dayMinutes / 60) * 36)))
-                        : 3;
+              {/* 0: Focus & Rhythm */}
+              {activeIndex === 0 && (
+                <Animated.View entering={FadeIn.duration(160)} style={styles.drawerSection}>
+                  <ModeSegmentedControl
+                    value={pomodoroEnabled ? 'pomodoro' : 'standard'}
+                    standardLabel={t.drawer.sections.modeStandard}
+                    pomodoroLabel={t.drawer.sections.modePomodoro}
+                    theme={theme}
+                    colors={colors}
+                    onChange={onSetFocusMode}
+                  />
 
-                      return (
-                        <View key={dayLabel} style={styles.weekdayCol}>
-                          <View style={styles.barTrack}>
-                            <View
-                              style={[
-                                styles.barFill,
-                                {
-                                  height: barHeight,
-                                  backgroundColor: isToday
-                                    ? colors.accent
-                                    : (dayMinutes > 0 ? colors.secondary : colors.hairline),
-                                },
-                              ]}
-                            />
-                          </View>
-                          <Text
-                            style={[
-                              styles.weekdayText,
-                              {
-                                color: isToday ? colors.primary : colors.muted,
-                                fontWeight: isToday ? '600' : '400',
-                              },
-                            ]}
-                          >
-                            {dayLabel}
+                  {!pomodoroEnabled ? (
+                    <Animated.View
+                      key="standard-mode"
+                      entering={FadeIn.duration(180)}
+                      exiting={FadeOut.duration(120)}
+                    >
+                      <Pressable
+                        accessible
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: durationUnit === 'seconds' }}
+                        accessibilityLabel={language === 'tr' ? 'Saniye Modu' : 'Seconds Mode'}
+                        onPress={() =>
+                          onChangeDurationUnit(durationUnit === 'seconds' ? 'minutes' : 'seconds')
+                        }
+                        style={({ pressed }) => [
+                          styles.settingRow,
+                          { borderBottomColor: colors.hairline, marginTop: 12 },
+                          pressed && styles.itemPressed,
+                        ]}
+                      >
+                        <View style={styles.settingTextGroup}>
+                          <Text style={[styles.settingValue, { color: colors.primary }]}>
+                            {language === 'tr' ? 'Saniye Modu' : 'Seconds Mode'}
                           </Text>
                         </View>
-                      );
-                    })}
-                  </View>
-                </View>
+                        <View pointerEvents="none">
+                          <ModernSwitch
+                            value={durationUnit === 'seconds'}
+                            onValueChange={() => {}}
+                            checkedBg={colors.accent}
+                            uncheckedBg={colors.hairline}
+                            crossColor={colors.muted}
+                            checkmarkColor="#FFFFFF"
+                            accessibilityLabel={language === 'tr' ? 'Saniye Modu' : 'Seconds Mode'}
+                          />
+                        </View>
+                      </Pressable>
 
-                {completedSessions === 0 && (
-                  <View style={[styles.emptyStateBanner, { borderColor: colors.hairline }]}>
-                    <Text style={[styles.emptyStateText, { color: colors.secondary }]}>
-                      {language === 'tr'
-                        ? 'İlk odak seansını tamamlayarak haftalık ritmini başlat.'
-                        : 'Complete your first focus session to build your weekly rhythm.'}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            )}
+                      {(durationUnit === 'seconds'
+                        ? SESSION_OPTIONS_SECONDS
+                        : SESSION_OPTIONS_MINUTES
+                      ).map((value) => {
+                        const currentVal = durationUnit === 'seconds' ? sessionSeconds : sessionMinutes;
+                        const standardOptions =
+                          durationUnit === 'seconds'
+                            ? SESSION_OPTIONS_SECONDS
+                            : SESSION_OPTIONS_MINUTES;
+                        const isCustom = !standardOptions.includes(currentVal);
+                        const isSelected = !isCustom && currentVal === value;
+                        const unitSuffix =
+                          durationUnit === 'seconds' ? t.common.secondShort : t.common.minuteShort;
 
-            {activeIndex !== 0 && <View style={[styles.drawerRule, { backgroundColor: colors.hairline }]} />}
+                        return (
+                          <Pressable
+                            key={value}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${value} ${unitSuffix}`}
+                            onPress={() => onSelectPreset(value)}
+                            style={({ pressed }) => [
+                              styles.settingRow,
+                              { borderBottomColor: colors.hairline },
+                              pressed && styles.itemPressed,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.settingValue,
+                                {
+                                  color: isSelected ? colors.primary : colors.secondary,
+                                  fontWeight: isSelected ? '600' : '400',
+                                },
+                              ]}
+                            >
+                              {value} {unitSuffix}
+                            </Text>
+                            {isSelected ? (
+                              <View style={styles.toneCheckmarkWrapper}>
+                                <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+                                  <Path
+                                    d="M5 13l4 4L19 7"
+                                    stroke={colors.accent}
+                                    strokeWidth={2.4}
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </Svg>
+                              </View>
+                            ) : (
+                              <View style={styles.toneCheckmarkPlaceholder} />
+                            )}
+                          </Pressable>
+                        );
+                      })}
 
-          {activeIndex === 1 && (
-            <View style={styles.drawerSection}>
-              {/* Pomodoro Active Status Banner */}
-              {pomodoroEnabled && (
-                <View style={[styles.pomodoroActiveBadgeRow, { borderBottomColor: colors.hairline }]}>
-                  <View style={[styles.pomodoroActiveDot, { backgroundColor: colors.accent }]} />
-                  <Text style={[styles.pomodoroActiveText, { color: colors.secondary }]}>
-                    {language === 'tr'
-                      ? 'Pomodoro ritim modu devrede. Buradan bir süre seçtiğinde standart odak sayacına geçilir.'
-                      : 'Pomodoro rhythm mode is active. Selecting a duration switches to standard focus timer.'}
-                  </Text>
-                </View>
+                      {(() => {
+                        const currentVal = durationUnit === 'seconds' ? sessionSeconds : sessionMinutes;
+                        const standardOptions =
+                          durationUnit === 'seconds'
+                            ? SESSION_OPTIONS_SECONDS
+                            : SESSION_OPTIONS_MINUTES;
+                        const isCustomSelected = !standardOptions.includes(currentVal);
+                        const unitSuffix =
+                          durationUnit === 'seconds' ? t.common.secondShort : t.common.minuteShort;
+
+                        return (
+                          <View
+                            style={[styles.settingRow, { borderBottomColor: colors.hairline }]}
+                          >
+                            <View style={styles.settingTextGroup}>
+                              <Text
+                                style={[
+                                  styles.settingValue,
+                                  {
+                                    color: isCustomSelected ? colors.primary : colors.secondary,
+                                    fontWeight: isCustomSelected ? '600' : '400',
+                                  },
+                                ]}
+                              >
+                                {t.drawer.sections.customDuration}
+                              </Text>
+                            </View>
+
+                            <View style={styles.customInputRow}>
+                              <TextInput
+                                accessibilityLabel={t.drawer.sections.customDuration}
+                                keyboardType="number-pad"
+                                maxLength={4}
+                                onBlur={onCommitDuration}
+                                onChangeText={onDurationDraftChange}
+                                onSubmitEditing={onCommitDuration}
+                                returnKeyType="done"
+                                selectTextOnFocus
+                                style={[
+                                  styles.customInputBox,
+                                  {
+                                    color: colors.primary,
+                                    borderColor: isCustomSelected
+                                      ? colors.accent
+                                      : colors.hairline,
+                                    backgroundColor:
+                                      theme === 'dark'
+                                        ? 'rgba(255, 255, 255, 0.04)'
+                                        : 'rgba(0, 0, 0, 0.04)',
+                                  },
+                                ]}
+                                value={durationDraft}
+                              />
+                              <Text style={[styles.customInputUnitText, { color: colors.muted }]}>
+                                {unitSuffix}
+                              </Text>
+                            </View>
+                          </View>
+                        );
+                      })()}
+                    </Animated.View>
+                  ) : (
+                    <Animated.View
+                      key="pomodoro-mode"
+                      entering={FadeIn.duration(180)}
+                      exiting={FadeOut.duration(120)}
+                      style={styles.pomodoroFramelessContainer}
+                    >
+                      <View
+                        style={[styles.rhythmCadenceRow, { borderBottomColor: colors.hairline }]}
+                      >
+                        <View style={styles.rhythmCadenceCol}>
+                          <Text style={[styles.rhythmCadenceLabel, { color: colors.muted }]}>
+                            {t.drawer.sections.pomodoroPlan.focusLabel}
+                          </Text>
+                          <View style={styles.rhythmValueInline}>
+                            <Text style={[styles.rhythmCadenceNumber, { color: colors.primary }]}>
+                              {pomodoroFocusMinutes}
+                            </Text>
+                            <Text style={[styles.rhythmCadenceUnit, { color: colors.secondary }]}>
+                              {t.common.minuteShort}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View
+                          style={[styles.rhythmCadenceDivider, { backgroundColor: colors.hairline }]}
+                        />
+
+                        <View style={styles.rhythmCadenceCol}>
+                          <Text style={[styles.rhythmCadenceLabel, { color: colors.muted }]}>
+                            {t.drawer.sections.pomodoroPlan.shortBreakLabel}
+                          </Text>
+                          <View style={styles.rhythmValueInline}>
+                            <Text style={[styles.rhythmCadenceNumber, { color: colors.accent }]}>
+                              {pomodoroShortBreakMinutes}
+                            </Text>
+                            <Text style={[styles.rhythmCadenceUnit, { color: colors.secondary }]}>
+                              {t.common.minuteShort}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View
+                          style={[styles.rhythmCadenceDivider, { backgroundColor: colors.hairline }]}
+                        />
+
+                        <View style={styles.rhythmCadenceCol}>
+                          <Text style={[styles.rhythmCadenceLabel, { color: colors.muted }]}>
+                            {t.drawer.sections.pomodoroPlan.longBreakLabel}
+                          </Text>
+                          <View style={styles.rhythmValueInline}>
+                            <Text style={[styles.rhythmCadenceNumber, { color: colors.primary }]}>
+                              {pomodoroLongBreakMinutes}
+                            </Text>
+                            <Text style={[styles.rhythmCadenceUnit, { color: colors.secondary }]}>
+                              {t.common.minuteShort}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+
+                      <RhythmOptionWheel
+                        presets={rhythmPresets}
+                        selectedPresetId={activePresetId}
+                        onSelect={(preset) =>
+                          onSelectPomodoroPreset?.(preset.focus, preset.shortM, preset.longM)
+                        }
+                        colors={colors}
+                        hapticsEnabled={hapticsEnabled}
+                        soundEnabled={soundEnabled}
+                      />
+
+                      <View style={[styles.settingRow, { borderBottomColor: colors.hairline }]}>
+                        <Text
+                          style={[styles.settingValue, styles.inlineRowLabel, { color: colors.primary }]}
+                          numberOfLines={1}
+                        >
+                          {t.drawer.sections.pomodoroPlan.shortBreakSelect}
+                        </Text>
+                        <View style={styles.inlinePresetPillRow}>
+                          {[3, 5, 10].map((mins) => {
+                            const isSel = pomodoroShortBreakMinutes === mins;
+                            return (
+                              <Pressable
+                                key={mins}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${mins} ${t.common.minuteShort}`}
+                                hitSlop={{ top: 10, bottom: 10, left: 4, right: 4 }}
+                                onPress={() => onSelectShortBreak?.(mins)}
+                                style={({ pressed }) => [
+                                  styles.inlineUnderlinePreset,
+                                  { borderBottomColor: isSel ? colors.accent : colors.hairline },
+                                  pressed && styles.itemPressed,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.inlineUnderlinePresetText,
+                                    { color: isSel ? colors.primary : colors.muted },
+                                  ]}
+                                  maxFontSizeMultiplier={1.15}
+                                >
+                                  {mins} {t.common.minuteShort}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+
+                      <View style={[styles.settingRow, { borderBottomColor: colors.hairline }]}>
+                        <Text
+                          style={[styles.settingValue, styles.inlineRowLabel, { color: colors.primary }]}
+                          numberOfLines={1}
+                        >
+                          {t.drawer.sections.pomodoroPlan.longBreakSelect}
+                        </Text>
+                        <View style={styles.inlinePresetPillRow}>
+                          {[10, 15, 20].map((mins) => {
+                            const isSel = pomodoroLongBreakMinutes === mins;
+                            return (
+                              <Pressable
+                                key={mins}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${mins} ${t.common.minuteShort}`}
+                                hitSlop={{ top: 10, bottom: 10, left: 4, right: 4 }}
+                                onPress={() => onSelectLongBreak?.(mins)}
+                                style={({ pressed }) => [
+                                  styles.inlineUnderlinePreset,
+                                  { borderBottomColor: isSel ? colors.accent : colors.hairline },
+                                  pressed && styles.itemPressed,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.inlineUnderlinePresetText,
+                                    { color: isSel ? colors.primary : colors.muted },
+                                  ]}
+                                  maxFontSizeMultiplier={1.15}
+                                >
+                                  {mins} {t.common.minuteShort}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </View>
+
+                      <Pressable
+                        accessible
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: pomodoroAutoAdvance }}
+                        accessibilityLabel={t.drawer.aria.pomodoroAutoAdvanceSwitch}
+                        onPress={onTogglePomodoroAutoAdvance}
+                        style={({ pressed }) => [
+                          styles.settingRow,
+                          { borderBottomColor: colors.hairline },
+                          pressed && styles.itemPressed,
+                        ]}
+                      >
+                        <View style={styles.settingTextGroup}>
+                          <Text style={[styles.settingValue, { color: colors.primary }]}>
+                            {t.drawer.sections.autoAdvanceTitle}
+                          </Text>
+                          <Text style={[styles.settingSubtitle, { color: colors.muted }]}>
+                            {t.drawer.sections.autoAdvanceSubtitle}
+                          </Text>
+                        </View>
+                        <View pointerEvents="none">
+                          <ModernSwitch
+                            value={pomodoroAutoAdvance}
+                            onValueChange={() => {}}
+                            checkedBg={colors.accent}
+                            uncheckedBg={colors.hairline}
+                            crossColor={colors.muted}
+                            checkmarkColor="#FFFFFF"
+                            accessibilityLabel={t.drawer.aria.pomodoroAutoAdvanceSwitch}
+                          />
+                        </View>
+                      </Pressable>
+                    </Animated.View>
+                  )}
+                </Animated.View>
               )}
 
-              {/* Saniye Modu Switch - Unified with the rest of the drawer */}
-              <Pressable
-                accessible
-                accessibilityRole="switch"
-                accessibilityState={{ checked: durationUnit === 'seconds' }}
-                accessibilityLabel={language === 'tr' ? 'Hassas Saniye Modu' : 'Precision Seconds Mode'}
-                onPress={() => onChangeDurationUnit(durationUnit === 'seconds' ? 'minutes' : 'seconds')}
-                style={({ pressed }) => [
-                  styles.settingRow,
-                  { borderBottomColor: colors.hairline, marginTop: 4 },
-                  pressed && styles.itemPressed,
-                ]}
-              >
-                <View style={styles.settingTextGroup}>
-                  <Text style={[styles.settingValue, { color: colors.primary }]}>
-                    {language === 'tr' ? 'Hassas Saniye Modu' : 'Precision Seconds Mode'}
-                  </Text>
-                  <Text style={[styles.settingSubtitle, { color: colors.muted }]}>
-                    {language === 'tr' ? 'Kısa sprintler ve hassas zamanlama' : 'Short sprints & precision intervals'}
-                  </Text>
-                </View>
-                <View pointerEvents="none">
-                  <ModernSwitch
-                    value={durationUnit === 'seconds'}
-                    onValueChange={() => {}}
-                    checkedBg={colors.accent}
-                    uncheckedBg={colors.hairline}
-                    crossColor={colors.muted}
-                    checkmarkColor="#FFFFFF"
-                    accessibilityLabel={language === 'tr' ? 'Hassas Saniye Modu' : 'Precision Seconds Mode'}
-                  />
-                </View>
-              </Pressable>
-
-              {/* Section Header */}
-              <View style={styles.durationListHeaderRow}>
-                <Text style={[styles.durationListHeader, { color: colors.muted }]}>
-                  {durationUnit === 'seconds'
-                    ? (language === 'tr' ? 'SANİYE SPRINT SEÇENEKLERİ' : 'SPRINT INTERVAL OPTIONS')
-                    : (language === 'tr' ? 'ODAK SÜRESİ SEÇENEKLERİ' : 'FOCUS DURATION OPTIONS')}
-                </Text>
-              </View>
-
-              {/* Apple Settings Clean List of Durations with Checkmark */}
-              {(durationUnit === 'seconds'
-                ? [
-                    { value: 15, subtitle: language === 'tr' ? 'Mikro test sprinti' : 'Micro sprint test' },
-                    { value: 30, subtitle: language === 'tr' ? 'Hızlı kontrol döngüsü' : 'Fast check cycle' },
-                    { value: 45, subtitle: language === 'tr' ? 'Genişletilmiş test periyodu' : 'Extended test period' },
-                    { value: 60, subtitle: language === 'tr' ? '1 dakikalık tam sprint' : '1-minute full sprint' },
-                  ]
-                : [
-                    { value: 15, subtitle: language === 'tr' ? 'Hızlı odak ve kısa sprint' : 'Quick focus & short sprint' },
-                    { value: 25, subtitle: language === 'tr' ? 'Klasik Pomodoro standardı' : 'Classic Pomodoro standard' },
-                    { value: 45, subtitle: language === 'tr' ? 'Derin çalışma ve akış bloğu' : 'Deep work & flow block' },
-                    { value: 60, subtitle: language === 'tr' ? 'İleri seviye maraton odağı' : 'Extended focus marathon' },
-                  ]
-              ).map(({ value, subtitle }) => {
-                const currentVal = durationUnit === 'seconds' ? sessionSeconds : sessionMinutes;
-                const standardOptions = durationUnit === 'seconds' ? SESSION_OPTIONS_SECONDS : SESSION_OPTIONS_MINUTES;
-                const isCustom = !standardOptions.includes(currentVal);
-                const isSelected = !pomodoroEnabled && !isCustom && currentVal === value;
-                const unitSuffix = durationUnit === 'seconds' ? t.common.secondShort : t.common.minuteShort;
-
-                return (
+              {/* 1: Sound & Haptics */}
+              {activeIndex === 1 && (
+                <Animated.View entering={FadeIn.duration(160)} style={styles.drawerSection}>
                   <Pressable
-                    key={value}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${value} ${unitSuffix}`}
-                    onPress={() => onSelectPreset(value)}
+                    accessible
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: soundEnabled }}
+                    accessibilityLabel={t.drawer.aria.soundSwitch}
+                    onPress={onToggleSound}
                     style={({ pressed }) => [
                       styles.settingRow,
                       { borderBottomColor: colors.hairline },
@@ -479,600 +737,505 @@ export const FocusDrawer = React.memo(function FocusDrawer({
                     ]}
                   >
                     <View style={styles.settingTextGroup}>
-                      <Text
-                        style={[
-                          styles.settingValue,
-                          {
-                            color: isSelected ? colors.primary : colors.secondary,
-                            fontWeight: isSelected ? '600' : '400',
-                          },
-                        ]}
-                      >
-                        {value} {unitSuffix}
-                      </Text>
-                      <Text style={[styles.settingSubtitle, { color: colors.muted }]}>
-                        {subtitle}
+                      <Text style={[styles.settingValue, { color: colors.primary }]}>
+                        {t.drawer.sections.soundTitle}
                       </Text>
                     </View>
-
-                    {isSelected ? (
-                      <View style={styles.toneCheckmarkWrapper}>
-                        <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-                          <Path
-                            d="M5 13l4 4L19 7"
-                            stroke={colors.accent}
-                            strokeWidth={2.4}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </Svg>
-                      </View>
-                    ) : (
-                      <View style={styles.toneCheckmarkPlaceholder} />
-                    )}
+                    <View pointerEvents="none">
+                      <ModernSwitch
+                        value={soundEnabled}
+                        onValueChange={() => {}}
+                        checkedBg={colors.accent}
+                        uncheckedBg={colors.hairline}
+                        crossColor={colors.muted}
+                        checkmarkColor="#FFFFFF"
+                        accessibilityLabel={t.drawer.aria.soundSwitch}
+                      />
+                    </View>
                   </Pressable>
-                );
-              })}
 
-              {/* Dedicated Custom Duration Setting Row */}
-              {(() => {
-                const currentVal = durationUnit === 'seconds' ? sessionSeconds : sessionMinutes;
-                const standardOptions = durationUnit === 'seconds' ? SESSION_OPTIONS_SECONDS : SESSION_OPTIONS_MINUTES;
-                const isCustom = !standardOptions.includes(currentVal);
-                const isCustomSelected = !pomodoroEnabled && isCustom;
-                const unitSuffix = durationUnit === 'seconds' ? t.common.secondShort : t.common.minuteShort;
+                  {soundEnabled && (
+                    <View style={styles.toneSectionContainer}>
+                      <View style={styles.toneSectionHeaderRow}>
+                        <Text style={[styles.toneSectionHeader, { color: colors.muted }]}>
+                          {t.drawer.sections.soundAlertTone.toUpperCase()}
+                        </Text>
+                      </View>
 
-                return (
-                  <View
-                    style={[
+                      {(['crystal', 'aurora', 'clarity', 'tibetan', 'mechanical'] as const).map(
+                        (toneKey) => {
+                          const isSelected = soundAlertTone === toneKey;
+                          const label = t.drawer.sections.soundTones[toneKey];
+                          return (
+                            <Pressable
+                              key={toneKey}
+                              accessibilityRole="button"
+                              accessibilityLabel={`${label} ${t.drawer.aria.soundToneSelect}`}
+                              onPress={() => onSelectSoundTone(toneKey)}
+                              style={({ pressed }) => [
+                                styles.settingRow,
+                                { borderBottomColor: colors.hairline },
+                                pressed && styles.itemPressed,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.settingValue,
+                                  {
+                                    color: isSelected ? colors.primary : colors.secondary,
+                                    fontWeight: isSelected ? '600' : '400',
+                                  },
+                                ]}
+                              >
+                                {label}
+                              </Text>
+                              {isSelected ? (
+                                <View style={styles.toneCheckmarkWrapper}>
+                                  <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+                                    <Path
+                                      d="M5 13l4 4L19 7"
+                                      stroke={colors.accent}
+                                      strokeWidth={2.4}
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                    />
+                                  </Svg>
+                                </View>
+                              ) : (
+                                <View style={styles.toneCheckmarkPlaceholder} />
+                              )}
+                            </Pressable>
+                          );
+                        }
+                      )}
+                    </View>
+                  )}
+
+                  {soundEnabled && (
+                    <View style={[styles.toneSectionContainer, { marginTop: 22 }]}>
+                      <View style={styles.toneSectionHeaderRow}>
+                        <Text style={[styles.toneSectionHeader, { color: colors.muted }]}>
+                          {t.drawer.sections.ambientSoundTitle.toUpperCase()}
+                        </Text>
+                      </View>
+
+                      {(['none', 'brown', 'rain', 'storm', 'ocean'] as const).map((soundKey) => {
+                        const isSelected = ambientSound === soundKey;
+                        const label = t.drawer.sections.ambientSounds[soundKey];
+                        return (
+                          <Pressable
+                            key={soundKey}
+                            accessibilityRole="button"
+                            accessibilityLabel={`${label} ${t.drawer.aria.soundToneSelect}`}
+                            onPress={() => onSelectAmbientSound?.(soundKey)}
+                            style={({ pressed }) => [
+                              styles.settingRow,
+                              { borderBottomColor: colors.hairline },
+                              pressed && styles.itemPressed,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.settingValue,
+                                {
+                                  color: isSelected ? colors.primary : colors.secondary,
+                                  fontWeight: isSelected ? '600' : '400',
+                                },
+                              ]}
+                            >
+                              {label}
+                            </Text>
+                            {isSelected ? (
+                              <View style={styles.toneCheckmarkWrapper}>
+                                <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+                                  <Path
+                                    d="M5 13l4 4L19 7"
+                                    stroke={colors.accent}
+                                    strokeWidth={2.4}
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </Svg>
+                              </View>
+                            ) : (
+                              <View style={styles.toneCheckmarkPlaceholder} />
+                            )}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
+
+                  <View style={[styles.toneSectionContainer, { marginTop: 22 }]}>
+                    <Pressable
+                      accessible
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: hapticsEnabled }}
+                      accessibilityLabel={t.drawer.aria.hapticsSwitch}
+                      onPress={onToggleHaptics}
+                      style={({ pressed }) => [
+                        styles.settingRow,
+                        { borderBottomColor: colors.hairline },
+                        pressed && styles.itemPressed,
+                      ]}
+                    >
+                      <View style={styles.settingTextGroup}>
+                        <Text style={[styles.settingValue, { color: colors.primary }]}>
+                          {t.drawer.sections.hapticsTitle}
+                        </Text>
+                      </View>
+                      <View pointerEvents="none">
+                        <ModernSwitch
+                          value={hapticsEnabled}
+                          onValueChange={() => {}}
+                          checkedBg={colors.accent}
+                          uncheckedBg={colors.hairline}
+                          crossColor={colors.muted}
+                          checkmarkColor="#FFFFFF"
+                          accessibilityLabel={t.drawer.aria.hapticsSwitch}
+                        />
+                      </View>
+                    </Pressable>
+
+                    <Pressable
+                      accessible
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: flipToFocus }}
+                      accessibilityLabel={t.drawer.aria.flipToFocusSwitch}
+                      onPress={onToggleFlipToFocus}
+                      style={({ pressed }) => [
+                        styles.settingRow,
+                        { borderBottomColor: colors.hairline },
+                        pressed && styles.itemPressed,
+                      ]}
+                    >
+                      <View style={styles.settingTextGroup}>
+                        <Text style={[styles.settingValue, { color: colors.primary }]}>
+                          {t.drawer.sections.flipToFocusTitle}
+                        </Text>
+                        <Text style={[styles.settingSubtitle, { color: colors.muted }]}>
+                          {t.drawer.sections.flipToFocusSubtitle}
+                        </Text>
+                      </View>
+                      <View pointerEvents="none">
+                        <ModernSwitch
+                          value={flipToFocus}
+                          onValueChange={() => {}}
+                          checkedBg={colors.accent}
+                          uncheckedBg={colors.hairline}
+                          crossColor={colors.muted}
+                          checkmarkColor="#FFFFFF"
+                          accessibilityLabel={t.drawer.aria.flipToFocusSwitch}
+                        />
+                      </View>
+                    </Pressable>
+                  </View>
+                </Animated.View>
+              )}
+
+              {/* 2: Appearance & Language */}
+              {activeIndex === 2 && (
+                <Animated.View entering={FadeIn.duration(160)} style={styles.drawerSection}>
+                  <Pressable
+                    accessible
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: theme === 'dark' }}
+                    accessibilityLabel={t.drawer.aria.themeSwitch}
+                    onPress={() => onThemeChange(theme === 'dark' ? 'light' : 'dark')}
+                    style={({ pressed }) => [
                       styles.settingRow,
                       { borderBottomColor: colors.hairline },
+                      pressed && styles.itemPressed,
                     ]}
                   >
                     <View style={styles.settingTextGroup}>
-                      <Text
-                        style={[
-                          styles.settingValue,
-                          {
-                            color: isCustomSelected ? colors.primary : colors.secondary,
-                            fontWeight: isCustomSelected ? '600' : '400',
-                          },
-                        ]}
-                      >
-                        {t.drawer.sections.customDuration}
-                      </Text>
-                      <Text style={[styles.settingSubtitle, { color: colors.muted }]}>
-                        {durationUnit === 'seconds'
-                          ? (language === 'tr' ? '5 ile 3600 sn arası serbest değer' : 'Free value between 5 and 3600s')
-                          : (language === 'tr' ? '1 ile 180 dk arası serbest değer' : 'Free value between 1 and 180m')}
+                      <Text style={[styles.settingValue, { color: colors.primary }]}>
+                        {theme === 'dark'
+                          ? t.drawer.sections.darkMode
+                          : t.drawer.sections.lightMode}
                       </Text>
                     </View>
-
-                    <View style={styles.customInputRow}>
-                      <TextInput
-                        accessibilityLabel={t.drawer.sections.customDuration}
-                        keyboardType="number-pad"
-                        maxLength={4}
-                        onBlur={onCommitDuration}
-                        onChangeText={onDurationDraftChange}
-                        onSubmitEditing={onCommitDuration}
-                        returnKeyType="done"
-                        selectTextOnFocus
-                        style={[
-                          styles.customInputBox,
-                          {
-                            color: colors.primary,
-                            borderColor: isCustomSelected ? colors.accent : colors.hairline,
-                            backgroundColor: theme === 'dark' ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.04)',
-                          },
-                        ]}
-                        value={durationDraft}
+                    <View pointerEvents="none">
+                      <ModernSwitch
+                        value={theme === 'dark'}
+                        onValueChange={() => {}}
+                        checkedBg={colors.accent}
+                        uncheckedBg={colors.hairline}
+                        crossColor={colors.muted}
+                        checkmarkColor="#FFFFFF"
+                        accessibilityLabel={t.drawer.aria.themeSwitch}
                       />
-                      <Text style={[styles.customInputUnitText, { color: colors.muted }]}>
-                        {unitSuffix}
-                      </Text>
                     </View>
-                  </View>
-                );
-              })()}
-            </View>
-          )}
+                  </Pressable>
 
-          {activeIndex === 2 && (
-            <View style={styles.drawerSection}>
-              {/* Pomodoro Rhythm Mode Toggle */}
-              <Pressable
-                accessible
-                accessibilityRole="switch"
-                accessibilityState={{ checked: pomodoroEnabled }}
-                accessibilityLabel={t.drawer.aria.pomodoroSwitch}
-                onPress={onTogglePomodoro}
-                style={({ pressed }) => [
-                  styles.settingRow,
-                  { borderBottomColor: colors.hairline, marginTop: 4 },
-                  pressed && styles.itemPressed,
-                ]}
-              >
-                <View style={styles.settingTextGroup}>
-                  <Text style={[styles.settingValue, { color: colors.primary }]}>
-                    {t.drawer.sections.pomodoroTitle}
-                  </Text>
-                  <Text style={[styles.settingSubtitle, { color: colors.muted }]}>
-                    {t.drawer.sections.pomodoroSubtitle}
-                  </Text>
-                </View>
-                <View pointerEvents="none">
-                  <ModernSwitch
-                    value={pomodoroEnabled}
-                    onValueChange={() => {}}
-                    checkedBg={colors.accent}
-                    uncheckedBg={colors.hairline}
-                    crossColor={colors.muted}
-                    checkmarkColor="#FFFFFF"
-                    accessibilityLabel={t.drawer.aria.pomodoroSwitch}
-                  />
-                </View>
-              </Pressable>
-
-              {/* Pomodoro Frameless Rhythm Configuration (Apple Pro Minimalist) */}
-              {pomodoroEnabled && (
-                <View style={styles.pomodoroFramelessContainer}>
-                  {/* Rhythm Cadence Summary Block (Swiss Minimalist Metric Triad) */}
-                  <View style={[styles.rhythmCadenceRow, { borderBottomColor: colors.hairline }]}>
-                    <View style={styles.rhythmCadenceCol}>
-                      <Text style={[styles.rhythmCadenceLabel, { color: colors.muted }]}>
-                        {t.drawer.sections.pomodoroPlan.focusLabel}
-                      </Text>
-                      <View style={styles.rhythmValueInline}>
-                        <Text style={[styles.rhythmCadenceNumber, { color: colors.primary }]}>
-                          {pomodoroFocusMinutes}
-                        </Text>
-                        <Text style={[styles.rhythmCadenceUnit, { color: colors.secondary }]}>
-                          {t.common.minuteShort}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View style={[styles.rhythmCadenceDivider, { backgroundColor: colors.hairline }]} />
-
-                    <View style={styles.rhythmCadenceCol}>
-                      <Text style={[styles.rhythmCadenceLabel, { color: colors.muted }]}>
-                        {t.drawer.sections.pomodoroPlan.shortBreakLabel}
-                      </Text>
-                      <View style={styles.rhythmValueInline}>
-                        <Text style={[styles.rhythmCadenceNumber, { color: colors.accent }]}>
-                          {pomodoroShortBreakMinutes}
-                        </Text>
-                        <Text style={[styles.rhythmCadenceUnit, { color: colors.secondary }]}>
-                          {t.common.minuteShort}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View style={[styles.rhythmCadenceDivider, { backgroundColor: colors.hairline }]} />
-
-                    <View style={styles.rhythmCadenceCol}>
-                      <Text style={[styles.rhythmCadenceLabel, { color: colors.muted }]}>
-                        {t.drawer.sections.pomodoroPlan.longBreakLabel}
-                      </Text>
-                      <View style={styles.rhythmValueInline}>
-                        <Text style={[styles.rhythmCadenceNumber, { color: colors.primary }]}>
-                          {pomodoroLongBreakMinutes}
-                        </Text>
-                        <Text style={[styles.rhythmCadenceUnit, { color: colors.secondary }]}>
-                          {t.common.minuteShort}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  {/* Interactive Rhythm Option Wheel (Apple Aperture Tuner) */}
-                  <RhythmOptionWheel
-                    presets={rhythmPresets}
-                    selectedPresetId={activePresetId}
-                    onSelect={(preset) =>
-                      onSelectPomodoroPreset?.(preset.focus, preset.shortM, preset.longM)
-                    }
-                    colors={colors}
-                  />
-
-                  {/* Short Break Setting Row */}
-                  <View style={[styles.settingRow, { borderBottomColor: colors.hairline }]}>
-                    <View style={styles.settingTextGroup}>
-                      <Text style={[styles.settingValue, { color: colors.primary }]}>
-                        {t.drawer.sections.pomodoroPlan.shortBreakSelect}
-                      </Text>
-                      <Text style={[styles.settingSubtitle, { color: colors.muted }]}>
-                        {language === 'tr' ? 'Seanslar arası dinlenme' : 'Interval rest'}
-                      </Text>
-                    </View>
-                    <View style={styles.inlinePresetPillRow}>
-                      {[3, 5, 10].map((mins) => {
-                        const isSel = pomodoroShortBreakMinutes === mins;
-                        return (
-                          <Pressable
-                            key={mins}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${mins} ${t.common.minuteShort}`}
-                            onPress={() => onSelectShortBreak?.(mins)}
-                            style={({ pressed }) => [
-                              styles.inlineUnderlinePreset,
-                              { borderBottomColor: isSel ? colors.accent : colors.hairline },
-                              pressed && styles.itemPressed,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.inlineUnderlinePresetText,
-                                { color: isSel ? colors.primary : colors.muted },
-                              ]}
-                            >
-                              {mins} {t.common.minuteShort}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </View>
-
-                  {/* Long Break Setting Row */}
-                  <View style={[styles.settingRow, { borderBottomColor: colors.hairline }]}>
-                    <View style={styles.settingTextGroup}>
-                      <Text style={[styles.settingValue, { color: colors.primary }]}>
-                        {t.drawer.sections.pomodoroPlan.longBreakSelect}
-                      </Text>
-                      <Text style={[styles.settingSubtitle, { color: colors.muted }]}>
-                        {language === 'tr' ? '4 seans sonrası uzun dinlenme' : 'Rest after 4 cycles'}
-                      </Text>
-                    </View>
-                    <View style={styles.inlinePresetPillRow}>
-                      {[10, 15, 20].map((mins) => {
-                        const isSel = pomodoroLongBreakMinutes === mins;
-                        return (
-                          <Pressable
-                            key={mins}
-                            accessibilityRole="button"
-                            accessibilityLabel={`${mins} ${t.common.minuteShort}`}
-                            onPress={() => onSelectLongBreak?.(mins)}
-                            style={({ pressed }) => [
-                              styles.inlineUnderlinePreset,
-                              { borderBottomColor: isSel ? colors.accent : colors.hairline },
-                              pressed && styles.itemPressed,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.inlineUnderlinePresetText,
-                                { color: isSel ? colors.primary : colors.muted },
-                              ]}
-                            >
-                              {mins} {t.common.minuteShort}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </View>
-
-                  {/* Rhythm Footnote */}
-                  <Text style={[styles.rhythmFootnote, { color: colors.muted }]}>
-                    {t.drawer.sections.pomodoroPlan.cycleExplanation(4, pomodoroLongBreakMinutes)}
-                  </Text>
-                </View>
-              )}
-            </View>
-          )}
-
-          {activeIndex === 3 && (
-            <View style={styles.drawerSection}>
-              <Pressable
-                accessible
-                accessibilityRole="switch"
-                accessibilityState={{ checked: theme === 'dark' }}
-                accessibilityLabel={t.drawer.aria.themeSwitch}
-                onPress={() => onThemeChange(theme === 'dark' ? 'light' : 'dark')}
-                style={({ pressed }) => [
-                  styles.settingRow,
-                  { borderBottomColor: colors.hairline },
-                  pressed && styles.itemPressed,
-                ]}
-              >
-                <View style={styles.settingTextGroup}>
-                  <Text style={[styles.settingValue, { color: colors.primary }]}>
-                    {theme === 'dark' ? t.drawer.sections.darkMode : t.drawer.sections.lightMode}
-                  </Text>
-                </View>
-                <View pointerEvents="none">
-                  <ModernSwitch
-                    value={theme === 'dark'}
-                    onValueChange={() => {}}
-                    checkedBg={colors.accent}
-                    uncheckedBg={colors.hairline}
-                    crossColor={colors.muted}
-                    checkmarkColor="#FFFFFF"
-                    accessibilityLabel={t.drawer.aria.themeSwitch}
-                  />
-                </View>
-              </Pressable>
-            </View>
-          )}
-
-          {activeIndex === 4 && (
-            <View style={styles.drawerSection}>
-              <Pressable
-                accessible
-                accessibilityRole="switch"
-                accessibilityState={{ checked: notificationsEnabled }}
-                accessibilityLabel={t.drawer.aria.notificationsSwitch}
-                onPress={onToggleNotifications}
-                style={({ pressed }) => [
-                  styles.settingRow,
-                  { borderBottomColor: colors.hairline },
-                  pressed && styles.itemPressed,
-                ]}
-              >
-                <View style={styles.settingTextGroup}>
-                  <Text style={[styles.settingValue, { color: colors.primary }]}>{t.drawer.sections.notificationsTitle}</Text>
-                </View>
-                <View pointerEvents="none">
-                  <ModernSwitch
-                    value={notificationsEnabled}
-                    onValueChange={() => {}}
-                    checkedBg={colors.accent}
-                    uncheckedBg={colors.hairline}
-                    crossColor={colors.muted}
-                    checkmarkColor="#FFFFFF"
+                  <Pressable
+                    accessible
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: notificationsEnabled }}
                     accessibilityLabel={t.drawer.aria.notificationsSwitch}
-                  />
-                </View>
-              </Pressable>
-            </View>
-          )}
+                    onPress={onToggleNotifications}
+                    style={({ pressed }) => [
+                      styles.settingRow,
+                      { borderBottomColor: colors.hairline },
+                      pressed && styles.itemPressed,
+                    ]}
+                  >
+                    <View style={styles.settingTextGroup}>
+                      <Text style={[styles.settingValue, { color: colors.primary }]}>
+                        {t.drawer.sections.notificationsTitle}
+                      </Text>
+                    </View>
+                    <View pointerEvents="none">
+                      <ModernSwitch
+                        value={notificationsEnabled}
+                        onValueChange={() => {}}
+                        checkedBg={colors.accent}
+                        uncheckedBg={colors.hairline}
+                        crossColor={colors.muted}
+                        checkmarkColor="#FFFFFF"
+                        accessibilityLabel={t.drawer.aria.notificationsSwitch}
+                      />
+                    </View>
+                  </Pressable>
 
-          {activeIndex === 5 && (
-            <View style={styles.drawerSection}>
-              <Pressable
-                accessible
-                accessibilityRole="switch"
-                accessibilityState={{ checked: hapticsEnabled }}
-                accessibilityLabel={t.drawer.aria.hapticsSwitch}
-                onPress={onToggleHaptics}
-                style={({ pressed }) => [
-                  styles.settingRow,
-                  { borderBottomColor: colors.hairline },
-                  pressed && styles.itemPressed,
-                ]}
-              >
-                <View style={styles.settingTextGroup}>
-                  <Text style={[styles.settingValue, { color: colors.primary }]}>{t.drawer.sections.hapticsTitle}</Text>
-                </View>
-                <View pointerEvents="none">
-                  <ModernSwitch
-                    value={hapticsEnabled}
-                    onValueChange={() => {}}
-                    checkedBg={colors.accent}
-                    uncheckedBg={colors.hairline}
-                    crossColor={colors.muted}
-                    checkmarkColor="#FFFFFF"
-                    accessibilityLabel={t.drawer.aria.hapticsSwitch}
-                  />
-                </View>
-              </Pressable>
-
-              <Pressable
-                accessible
-                accessibilityRole="switch"
-                accessibilityState={{ checked: flipToFocus }}
-                accessibilityLabel={t.drawer.aria.flipToFocusSwitch}
-                onPress={onToggleFlipToFocus}
-                style={({ pressed }) => [
-                  styles.settingRow,
-                  { borderBottomColor: colors.hairline, marginTop: 12 },
-                  pressed && styles.itemPressed,
-                ]}
-              >
-                <View style={styles.settingTextGroup}>
-                  <Text style={[styles.settingValue, { color: colors.primary }]}>{t.drawer.sections.flipToFocusTitle}</Text>
-                  <Text style={[styles.settingSubtitle, { color: colors.muted }]}>{t.drawer.sections.flipToFocusSubtitle}</Text>
-                </View>
-                <View pointerEvents="none">
-                  <ModernSwitch
-                    value={flipToFocus}
-                    onValueChange={() => {}}
-                    checkedBg={colors.accent}
-                    uncheckedBg={colors.hairline}
-                    crossColor={colors.muted}
-                    checkmarkColor="#FFFFFF"
-                    accessibilityLabel={t.drawer.aria.flipToFocusSwitch}
-                  />
-                </View>
-              </Pressable>
-            </View>
-          )}
-
-          {activeIndex === 6 && (
-            <View style={styles.drawerSection}>
-              <Pressable
-                accessible
-                accessibilityRole="switch"
-                accessibilityState={{ checked: soundEnabled }}
-                accessibilityLabel={t.drawer.aria.soundSwitch}
-                onPress={onToggleSound}
-                style={({ pressed }) => [
-                  styles.settingRow,
-                  { borderBottomColor: colors.hairline },
-                  pressed && styles.itemPressed,
-                ]}
-              >
-                <View style={styles.settingTextGroup}>
-                  <Text style={[styles.settingValue, { color: colors.primary }]}>{t.drawer.sections.soundTitle}</Text>
-                </View>
-                <View pointerEvents="none">
-                  <ModernSwitch
-                    value={soundEnabled}
-                    onValueChange={() => {}}
-                    checkedBg={colors.accent}
-                    uncheckedBg={colors.hairline}
-                    crossColor={colors.muted}
-                    checkmarkColor="#FFFFFF"
-                    accessibilityLabel={t.drawer.aria.soundSwitch}
-                  />
-                </View>
-              </Pressable>
-
-              {/* Sound Palette Selector (Apple iOS Settings Clean List) */}
-              {soundEnabled && (
-                <View style={styles.toneSectionContainer}>
-                  <View style={styles.toneSectionHeaderRow}>
-                    <Text style={[styles.toneSectionHeader, { color: colors.muted }]}>
-                      {t.drawer.sections.soundAlertTone.toUpperCase()}
-                    </Text>
-                  </View>
-
-                  {(['crystal', 'aurora', 'clarity', 'tibetan', 'mechanical'] as const).map((toneKey) => {
-                    const isSelected = soundAlertTone === toneKey;
-                    const label = t.drawer.sections.soundTones[toneKey];
-                    return (
+                  {notificationsEnabled && (
+                    <>
                       <Pressable
-                        key={toneKey}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${label} ${t.drawer.aria.soundToneSelect}`}
-                        onPress={() => onSelectSoundTone(toneKey)}
+                        accessible
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: dailyReminderEnabled }}
+                        accessibilityLabel={t.drawer.aria.dailyReminderSwitch}
+                        onPress={onToggleDailyReminder}
                         style={({ pressed }) => [
                           styles.settingRow,
                           { borderBottomColor: colors.hairline },
                           pressed && styles.itemPressed,
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.settingValue,
-                            {
-                              color: isSelected ? colors.primary : colors.secondary,
-                              fontWeight: isSelected ? '600' : '400',
-                            },
-                          ]}
-                        >
-                          {label}
-                        </Text>
-
-                        {isSelected ? (
-                          <View style={styles.toneCheckmarkWrapper}>
-                            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-                              <Path
-                                d="M5 13l4 4L19 7"
-                                stroke={colors.accent}
-                                strokeWidth={2.4}
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
-                            </Svg>
-                          </View>
-                        ) : (
-                          <View style={styles.toneCheckmarkPlaceholder} />
-                        )}
+                        <View style={styles.settingTextGroup}>
+                          <Text style={[styles.settingValue, { color: colors.primary }]}>
+                            {t.drawer.sections.dailyReminderTitle}
+                          </Text>
+                        </View>
+                        <View pointerEvents="none">
+                          <ModernSwitch
+                            value={dailyReminderEnabled}
+                            onValueChange={() => {}}
+                            checkedBg={colors.accent}
+                            uncheckedBg={colors.hairline}
+                            crossColor={colors.muted}
+                            checkmarkColor="#FFFFFF"
+                            accessibilityLabel={t.drawer.aria.dailyReminderSwitch}
+                          />
+                        </View>
                       </Pressable>
-                    );
-                  })}
-                </View>
-              )}
 
-              {/* Ambient Soundscapes Selector (Apple iOS Background Sounds style) */}
-              {soundEnabled && (
-                <View style={[styles.toneSectionContainer, { marginTop: 24 }]}>
-                  <View style={styles.toneSectionHeaderRow}>
-                    <Text style={[styles.toneSectionHeader, { color: colors.muted }]}>
-                      {t.drawer.sections.ambientSoundTitle.toUpperCase()}
-                    </Text>
-                  </View>
-
-                  {(['none', 'brown', 'rain', 'storm', 'ocean'] as const).map((soundKey) => {
-                    const isSelected = ambientSound === soundKey;
-                    const label = t.drawer.sections.ambientSounds[soundKey];
-
-                    return (
-                      <Pressable
-                        key={soundKey}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${label} ${t.drawer.aria.soundToneSelect}`}
-                        onPress={() => onSelectAmbientSound?.(soundKey)}
-                        style={({ pressed }) => [
-                          styles.settingRow,
-                          { borderBottomColor: colors.hairline },
-                          pressed && styles.itemPressed,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.settingValue,
-                            {
-                              color: isSelected ? colors.primary : colors.secondary,
-                              fontWeight: isSelected ? '600' : '400',
-                            },
-                          ]}
-                        >
-                          {label}
-                        </Text>
-
-                        {isSelected ? (
-                          <View style={styles.toneCheckmarkWrapper}>
-                            <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-                              <Path
-                                d="M5 13l4 4L19 7"
-                                stroke={colors.accent}
-                                strokeWidth={2.4}
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
-                            </Svg>
+                      {dailyReminderEnabled && (
+                        <View style={[styles.settingRow, { borderBottomColor: colors.hairline }]}>
+                          <Text
+                            style={[styles.settingValue, styles.inlineRowLabel, { color: colors.secondary }]}
+                            numberOfLines={1}
+                          >
+                            {t.drawer.sections.dailyReminderTimes}
+                          </Text>
+                          <View style={styles.inlinePresetPillRow}>
+                            {[9, 14, 20].map((hour) => {
+                              const isSel = dailyReminderHours.includes(hour);
+                              const label = `${String(hour).padStart(2, '0')}:00`;
+                              return (
+                                <Pressable
+                                  key={hour}
+                                  accessibilityRole="button"
+                                  accessibilityState={{ selected: isSel }}
+                                  accessibilityLabel={label}
+                                  hitSlop={{ top: 10, bottom: 10, left: 4, right: 4 }}
+                                  onPress={() => onToggleDailyReminderHour?.(hour)}
+                                  style={({ pressed }) => [
+                                    styles.inlineUnderlinePreset,
+                                    { borderBottomColor: isSel ? colors.accent : colors.hairline },
+                                    pressed && styles.itemPressed,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.inlineUnderlinePresetText,
+                                      { color: isSel ? colors.primary : colors.muted },
+                                    ]}
+                                    maxFontSizeMultiplier={1.15}
+                                  >
+                                    {label}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
                           </View>
-                        ) : (
-                          <View style={styles.toneCheckmarkPlaceholder} />
-                        )}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              )}
-            </View>
-          )}
+                        </View>
+                      )}
+                    </>
+                  )}
 
-          {activeIndex === 7 && (
-            <View style={styles.drawerSection}>
-              <Pressable
-                accessible
-                accessibilityRole="switch"
-                accessibilityState={{ checked: language === 'en' }}
-                accessibilityLabel={t.drawer.aria.languageSwitch}
-                onPress={onToggleLanguage}
-                style={({ pressed }) => [
-                  styles.settingRow,
-                  { borderBottomColor: colors.hairline },
-                  pressed && styles.itemPressed,
-                ]}
-              >
-                <View style={styles.settingTextGroup}>
-                  <Text style={[styles.settingValue, { color: colors.primary }]}>
-                    {language === 'tr' ? 'Türkçe (TR)' : 'English (EN)'}
-                  </Text>
-                  <Text style={[styles.settingSubtitle, { color: colors.muted }]}>
-                    {t.drawer.sections.languageSubtitle}
-                  </Text>
-                </View>
-                <View pointerEvents="none">
-                  <ModernSwitch
-                    value={language === 'en'}
-                    onValueChange={() => {}}
-                    checkedBg={colors.accent}
-                    uncheckedBg={colors.hairline}
-                    crossColor={colors.muted}
-                    checkmarkColor="#FFFFFF"
+                  {onToggleKeepAwake && (
+                    <Pressable
+                      accessible
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: keepAwake }}
+                      accessibilityLabel={t.drawer.sections.keepAwakeTitle}
+                      onPress={onToggleKeepAwake}
+                      style={({ pressed }) => [
+                        styles.settingRow,
+                        { borderBottomColor: colors.hairline },
+                        pressed && styles.itemPressed,
+                      ]}
+                    >
+                      <View style={styles.settingTextGroup}>
+                        <Text style={[styles.settingValue, { color: colors.primary }]}>
+                          {t.drawer.sections.keepAwakeTitle}
+                        </Text>
+                        <Text style={[styles.settingSubtitle, { color: colors.muted }]}>
+                          {t.drawer.sections.keepAwakeSubtitle}
+                        </Text>
+                      </View>
+                      <View pointerEvents="none">
+                        <ModernSwitch
+                          value={keepAwake}
+                          onValueChange={() => {}}
+                          checkedBg={colors.accent}
+                          uncheckedBg={colors.hairline}
+                          crossColor={colors.muted}
+                          checkmarkColor="#FFFFFF"
+                          accessibilityLabel={t.drawer.sections.keepAwakeTitle}
+                        />
+                      </View>
+                    </Pressable>
+                  )}
+
+                  <Pressable
+                    accessible
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: language === 'en' }}
                     accessibilityLabel={t.drawer.aria.languageSwitch}
-                  />
-                </View>
-              </Pressable>
-            </View>
-          )}
+                    onPress={onToggleLanguage}
+                    style={({ pressed }) => [
+                      styles.settingRow,
+                      { borderBottomColor: colors.hairline },
+                      pressed && styles.itemPressed,
+                    ]}
+                  >
+                    <View style={styles.settingTextGroup}>
+                      <Text style={[styles.settingValue, { color: colors.primary }]}>
+                        {language === 'tr' ? 'Türkçe (TR)' : 'English (EN)'}
+                      </Text>
+                    </View>
+                    <View pointerEvents="none">
+                      <ModernSwitch
+                        value={language === 'en'}
+                        onValueChange={() => {}}
+                        checkedBg={colors.accent}
+                        uncheckedBg={colors.hairline}
+                        crossColor={colors.muted}
+                        checkmarkColor="#FFFFFF"
+                        accessibilityLabel={t.drawer.aria.languageSwitch}
+                      />
+                    </View>
+                  </Pressable>
+                </Animated.View>
+              )}
+
+              {/* 3: Activity & Weekly Rhythm */}
+              {activeIndex === 3 && (
+                <Animated.View entering={FadeIn.duration(160)} style={styles.drawerSummary}>
+                  <View style={styles.summaryRow}>
+                    <View style={styles.summaryBlock}>
+                      <Text style={[styles.summaryValue, { color: colors.primary }]}>
+                        {completedSessions}
+                      </Text>
+                      <Text style={[styles.summaryLabel, { color: colors.muted }]}>
+                        {t.drawer.stats.sessions}
+                      </Text>
+                    </View>
+                    <View style={[styles.summaryDivider, { backgroundColor: colors.hairline }]} />
+                    <View style={styles.summaryBlock}>
+                      <Text style={[styles.summaryValue, { color: colors.primary }]}>
+                        {totalFocusMinutes}
+                      </Text>
+                      <Text style={[styles.summaryLabel, { color: colors.muted }]}>
+                        {t.drawer.stats.minutes}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View
+                    style={[styles.weeklyRhythmContainer, { borderTopColor: colors.hairline }]}
+                  >
+                    <View style={styles.weeklyBarsRow}>
+                      {weekDayLabels.map((dayLabel, index) => {
+                        const isToday = index === currentDayIndex;
+                        const dayMinutes = weeklyHistory[index] ?? 0;
+                        const barHeight =
+                          dayMinutes > 0
+                            ? Math.min(36, Math.max(6, Math.round((dayMinutes / 60) * 36)))
+                            : 3;
+
+                        return (
+                          <View key={dayLabel} style={styles.weekdayCol}>
+                            <View style={styles.barTrack}>
+                              <View
+                                style={[
+                                  styles.barFill,
+                                  {
+                                    height: barHeight,
+                                    backgroundColor: isToday
+                                      ? colors.accent
+                                      : dayMinutes > 0
+                                        ? colors.secondary
+                                        : colors.hairline,
+                                  },
+                                ]}
+                              />
+                            </View>
+                            <Text
+                              style={[
+                                styles.weekdayText,
+                                {
+                                  color: isToday ? colors.primary : colors.muted,
+                                  fontWeight: isToday ? '600' : '400',
+                                },
+                              ]}
+                            >
+                              {dayLabel}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  {completedSessions === 0 ? (
+                    <View style={[styles.emptyStateBanner, { borderColor: colors.hairline }]}>
+                      <Text style={[styles.emptyStateText, { color: colors.secondary }]}>
+                        {language === 'tr'
+                          ? 'İlk odak seansını tamamlayarak haftalık ritmini başlat.'
+                          : 'Complete your first focus session to build your weekly rhythm.'}
+                      </Text>
+                    </View>
+                  ) : onResetStats ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={t.drawer.sections.resetStats}
+                      onPress={handleConfirmResetStats}
+                      style={({ pressed }) => [
+                        styles.resetStatsBtn,
+                        { borderColor: colors.hairline },
+                        pressed && styles.itemPressed,
+                      ]}
+                    >
+                      <Text style={[styles.resetStatsText, { color: colors.secondary }]}>
+                        {t.drawer.sections.resetStats}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </Animated.View>
+              )}
           </ScrollView>
         </View>
       </Animated.View>
@@ -1086,6 +1249,26 @@ FocusDrawer.displayName = 'FocusDrawer';
 const styles = StyleSheet.create({
   scrim: {
     zIndex: 4,
+  },
+  inlineRowLabel: {
+    flex: 1,
+    flexShrink: 1,
+    marginRight: 10,
+  },
+  resetStatsBtn: {
+    marginTop: 24,
+    minHeight: 44,
+    borderWidth: 1,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  resetStatsText: {
+    fontFamily: 'System',
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: 0.2,
   },
   drawer: {
     position: 'absolute',
@@ -1148,7 +1331,7 @@ const styles = StyleSheet.create({
     marginTop: 28,
   },
   drawerSection: {
-    marginTop: 28,
+    marginTop: 20,
   },
   drawerSummary: {
     marginTop: 28,

@@ -18,14 +18,10 @@ export interface TranslationSchema {
   drawer: {
     title: string;
     menu: {
-      focus: string;
-      duration: string;
-      pomodoro: string;
-      theme: string;
-      notifications: string;
-      haptics: string;
-      sound: string;
-      language: string;
+      focusRhythm: string;
+      soundHaptics: string;
+      appearanceLanguage: string;
+      activity: string;
     };
     sections: {
       focusDuration: string;
@@ -41,6 +37,8 @@ export interface TranslationSchema {
       lightSubtitle: string;
       notificationsTitle: string;
       notificationsSubtitle: string;
+      dailyReminderTitle: string;
+      dailyReminderTimes: string;
       hapticsTitle: string;
       hapticsSubtitle: string;
       flipToFocusTitle: string;
@@ -49,6 +47,10 @@ export interface TranslationSchema {
       soundSubtitle: string;
       pomodoroTitle: string;
       pomodoroSubtitle: string;
+      modeStandard: string;
+      modePomodoro: string;
+      autoAdvanceTitle: string;
+      autoAdvanceSubtitle: string;
       soundAlertTone: string;
       soundAlertToneSubtitle: string;
       soundTones: {
@@ -97,6 +99,16 @@ export interface TranslationSchema {
       };
       languageTitle: string;
       languageSubtitle: string;
+      keepAwakeTitle: string;
+      keepAwakeSubtitle: string;
+      resetStats: string;
+      resetStatsConfirmTitle: string;
+      resetStatsConfirmBody: string;
+      cancel: string;
+      confirm: string;
+      permissionDeniedTitle: string;
+      permissionDeniedBody: string;
+      openSettings: string;
     };
     stats: {
       sessions: string;
@@ -105,10 +117,12 @@ export interface TranslationSchema {
     aria: {
       themeSwitch: string;
       notificationsSwitch: string;
+      dailyReminderSwitch: string;
       hapticsSwitch: string;
       flipToFocusSwitch: string;
       soundSwitch: string;
       pomodoroSwitch: string;
+      pomodoroAutoAdvanceSwitch: string;
       soundToneSelect: string;
       languageSwitch: string;
     };
@@ -146,6 +160,15 @@ export interface TranslationSchema {
     continue: string;
     start: string;
     allowNotifications: string;
+    editorial: {
+      nextAria: string;
+      startAria: string;
+      slides: [
+        { headlineLines: [string, ...string[]]; manifesto: string },
+        { headlineLines: [string, ...string[]]; manifesto: string },
+        { headlineLines: [string, ...string[]]; manifesto: string },
+      ];
+    };
     slide1: {
       title: string;
       body: string;
@@ -194,6 +217,8 @@ export interface TranslationSchema {
     pomodoroLongBreakTitle: string;
     pomodoroLongBreakBody: string;
     pomodoroLongBreakBodyDynamic: (minutes: number) => string;
+    dailyTitle: string;
+    dailyBody: string;
   };
 }
 
@@ -216,14 +241,10 @@ export const translations: Record<Language, TranslationSchema> = {
     drawer: {
       title: 'FOCAL',
       menu: {
-        focus: 'Odak',
-        duration: 'Süre',
-        pomodoro: 'Pomodoro',
-        theme: 'Tema',
-        notifications: 'Bildirim',
-        haptics: 'Haptik',
-        sound: 'Ses',
-        language: 'Dil',
+        focusRhythm: 'Odak & Ritim',
+        soundHaptics: 'Ses & Haptik',
+        appearanceLanguage: 'Görünüm & Dil',
+        activity: 'İstatistik',
       },
       sections: {
         focusDuration: 'Seans Süresi',
@@ -239,6 +260,8 @@ export const translations: Record<Language, TranslationSchema> = {
         lightSubtitle: 'Yüksek kontrastlı aydınlık arayüz',
         notificationsTitle: 'Bitiş Bildirimi',
         notificationsSubtitle: 'Seans tamamlandığında sistem uyarısı',
+        dailyReminderTitle: 'Günlük Hatırlatıcı',
+        dailyReminderTimes: 'Hatırlatma Saatleri',
         hapticsTitle: 'Haptik Titreşim',
         hapticsSubtitle: 'Dokunsal fiziksel geri bildirim',
         flipToFocusTitle: 'Ters Çevir ve Başlat',
@@ -247,6 +270,10 @@ export const translations: Record<Language, TranslationSchema> = {
         soundSubtitle: 'Sistem ve odak tonları',
         pomodoroTitle: 'Pomodoro Ritmi',
         pomodoroSubtitle: '25 dk odak · 5 dk mola · 4 döngü',
+        modeStandard: 'Serbest Odak',
+        modePomodoro: 'Pomodoro',
+        autoAdvanceTitle: 'Otomatik Geçiş',
+        autoAdvanceSubtitle: 'Faz bitince sonraki otomatik başlar',
         soundAlertTone: 'Bitiş Tonu',
         soundAlertToneSubtitle: 'Rezonans karakteri',
         soundTones: {
@@ -296,6 +323,16 @@ export const translations: Record<Language, TranslationSchema> = {
         },
         languageTitle: 'Arayüz Dili',
         languageSubtitle: 'Türkçe (TR) / English (EN)',
+        keepAwakeTitle: 'Ekranı Açık Tut',
+        keepAwakeSubtitle: 'Odak sırasında ekran kapanmasın',
+        resetStats: 'İstatistikleri Sıfırla',
+        resetStatsConfirmTitle: 'İstatistikler Sıfırlansın mı?',
+        resetStatsConfirmBody: 'Tamamlanan oturum ve haftalık odak verilerin silinecek.',
+        cancel: 'Vazgeç',
+        confirm: 'Sıfırla',
+        permissionDeniedTitle: 'Bildirim İzni Kapalı',
+        permissionDeniedBody: 'Seans bitiş uyarıları için Sistem Ayarları üzerinden Focal bildirimlerine izin ver.',
+        openSettings: 'Ayarları Aç',
       },
       stats: {
         sessions: 'OTURUM',
@@ -304,10 +341,12 @@ export const translations: Record<Language, TranslationSchema> = {
       aria: {
         themeSwitch: 'Karanlık tema anahtarı',
         notificationsSwitch: 'Bitiş bildirimi anahtarı',
+        dailyReminderSwitch: 'Günlük hatırlatıcı anahtarı',
         hapticsSwitch: 'Haptik titreşim anahtarı',
         flipToFocusSwitch: 'Ters çevir ve odaklan anahtarı',
         soundSwitch: 'Akustik ses efektleri anahtarı',
         pomodoroSwitch: 'Pomodoro ritmi anahtarı',
+        pomodoroAutoAdvanceSwitch: 'Otomatik geçiş anahtarı',
         soundToneSelect: 'Uyarı tonu seçimi',
         languageSwitch: 'Arayüz dili değiştirme anahtarı',
       },
@@ -345,6 +384,24 @@ export const translations: Record<Language, TranslationSchema> = {
       continue: 'Devam et',
       start: 'Odaklan',
       allowNotifications: 'Bildirimlere izin ver',
+      editorial: {
+        nextAria: 'Sonraki sayfa',
+        startAria: 'Odaklanmaya başla',
+        slides: [
+          {
+            headlineLines: ['AKIŞA', 'GEÇ.'],
+            manifesto: 'ÇEVRİMDIŞI. REKLAMSIZ.\nSADECE SEN VE ZAMAN.',
+          },
+          {
+            headlineLines: ['SIFIR', 'GÜRÜLTÜ.'],
+            manifesto: 'DİKKAT DAĞINIKLIĞI YOK.\nYALNIZCA SAF SESSİZLİK.',
+          },
+          {
+            headlineLines: ['SAF', 'ODAK.'],
+            manifesto: 'TEK SAYAÇ. TEK RİTİM.\nHER DAKİKA SENİN.',
+          },
+        ],
+      },
       slide1: {
         title: 'Sadece Odak.',
         body: 'Sıfır gürültü. Saf zaman.',
@@ -393,6 +450,8 @@ export const translations: Record<Language, TranslationSchema> = {
       pomodoroLongBreakTitle: '4 Odak Seansı Tamamlandı',
       pomodoroLongBreakBody: 'Mükemmel disiplin! 15 dakikalık uzun mola zamanı.',
       pomodoroLongBreakBodyDynamic: (minutes: number) => `Mükemmel disiplin! ${minutes} dakikalık uzun mola zamanı.`,
+      dailyTitle: 'FOCAL · Odak Zamanı',
+      dailyBody: 'Zihnini toparlayıp derin bir odak seansına başlamaya hazır mısın?',
     },
   },
   en: {
@@ -413,14 +472,10 @@ export const translations: Record<Language, TranslationSchema> = {
     drawer: {
       title: 'FOCAL',
       menu: {
-        focus: 'Focus',
-        duration: 'Duration',
-        pomodoro: 'Pomodoro',
-        theme: 'Theme',
-        notifications: 'Notification',
-        haptics: 'Haptics',
-        sound: 'Sound',
-        language: 'Language',
+        focusRhythm: 'Focus & Rhythm',
+        soundHaptics: 'Sound & Haptics',
+        appearanceLanguage: 'Appearance',
+        activity: 'Activity',
       },
       sections: {
         focusDuration: 'Session Duration',
@@ -436,6 +491,8 @@ export const translations: Record<Language, TranslationSchema> = {
         lightSubtitle: 'High contrast light interface',
         notificationsTitle: 'Completion Alert',
         notificationsSubtitle: 'System alert when session ends',
+        dailyReminderTitle: 'Daily Reminders',
+        dailyReminderTimes: 'Reminder Times',
         hapticsTitle: 'Haptic Feedback',
         hapticsSubtitle: 'Tactile physical feedback',
         flipToFocusTitle: 'Flip to Start',
@@ -444,6 +501,10 @@ export const translations: Record<Language, TranslationSchema> = {
         soundSubtitle: 'System and focus tones',
         pomodoroTitle: 'Pomodoro Rhythm',
         pomodoroSubtitle: '25m focus · 5m break · 4 cycles',
+        modeStandard: 'Standard',
+        modePomodoro: 'Pomodoro',
+        autoAdvanceTitle: 'Auto-Advance',
+        autoAdvanceSubtitle: 'Start next phase automatically',
         soundAlertTone: 'Alert Tone',
         soundAlertToneSubtitle: 'Resonance character',
         soundTones: {
@@ -493,6 +554,16 @@ export const translations: Record<Language, TranslationSchema> = {
         },
         languageTitle: 'Interface Language',
         languageSubtitle: 'English (EN) / Türkçe (TR)',
+        keepAwakeTitle: 'Keep Screen Awake',
+        keepAwakeSubtitle: 'Prevent screen sleep during focus',
+        resetStats: 'Reset Statistics',
+        resetStatsConfirmTitle: 'Reset Statistics?',
+        resetStatsConfirmBody: 'Your completed sessions and weekly focus chart will be cleared.',
+        cancel: 'Cancel',
+        confirm: 'Reset',
+        permissionDeniedTitle: 'Notifications Disabled',
+        permissionDeniedBody: 'Enable Focal notifications in System Settings to receive session alerts.',
+        openSettings: 'Open Settings',
       },
       stats: {
         sessions: 'SESSIONS',
@@ -501,10 +572,12 @@ export const translations: Record<Language, TranslationSchema> = {
       aria: {
         themeSwitch: 'Dark theme toggle',
         notificationsSwitch: 'Completion notification toggle',
+        dailyReminderSwitch: 'Daily reminders toggle',
         hapticsSwitch: 'Haptic feedback toggle',
         flipToFocusSwitch: 'Flip to focus toggle',
         soundSwitch: 'Acoustic effects toggle',
         pomodoroSwitch: 'Pomodoro rhythm toggle',
+        pomodoroAutoAdvanceSwitch: 'Auto-advance toggle',
         soundToneSelect: 'Alert tone selector',
         languageSwitch: 'Interface language toggle',
       },
@@ -542,6 +615,24 @@ export const translations: Record<Language, TranslationSchema> = {
       continue: 'Continue',
       start: 'Focus',
       allowNotifications: 'Allow notifications',
+      editorial: {
+        nextAria: 'Next slide',
+        startAria: 'Start focusing',
+        slides: [
+          {
+            headlineLines: ['ENTER', 'THE', 'FLOW.'],
+            manifesto: 'OFFLINE. AD-FREE.\nJUST YOU AND THE CLOCK.',
+          },
+          {
+            headlineLines: ['ZERO', 'NOISE.'],
+            manifesto: 'NO FEEDS. NO CLUTTER.\nONLY PURE SILENCE.',
+          },
+          {
+            headlineLines: ['PURE', 'FOCUS.'],
+            manifesto: 'ONE TIMER. ONE RHYTHM.\nOWN EVERY MINUTE.',
+          },
+        ],
+      },
       slide1: {
         title: 'Pure Focus.',
         body: 'Zero noise. Pure time.',
@@ -590,6 +681,8 @@ export const translations: Record<Language, TranslationSchema> = {
       pomodoroLongBreakTitle: '4 Focus Sessions Completed',
       pomodoroLongBreakBody: 'Superb discipline! Time for a 15-minute long break.',
       pomodoroLongBreakBodyDynamic: (minutes: number) => `Outstanding discipline! Time for a ${minutes}-minute long break.`,
+      dailyTitle: 'FOCAL · Time to Focus',
+      dailyBody: 'Ready to clear distractions and start a deep focus session?',
     },
   },
 };

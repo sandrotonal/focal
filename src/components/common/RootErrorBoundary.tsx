@@ -71,6 +71,12 @@ export class RootErrorBoundary extends Component<Props, State> {
 
   public override render(): ReactNode {
     if (this.state.hasError) {
+      const locale =
+        typeof Intl !== 'undefined' && Intl.DateTimeFormat
+          ? Intl.DateTimeFormat().resolvedOptions().locale?.toLowerCase()
+          : '';
+      const isTurkish = locale.startsWith('tr');
+
       return (
         <View
           style={styles.container}
@@ -84,9 +90,13 @@ export class RootErrorBoundary extends Component<Props, State> {
               <Text style={styles.tag}>SYSTEM RECOVERY</Text>
             </View>
 
-            <Text style={styles.title}>Beklenmeyen bir durum oluştu</Text>
+            <Text style={styles.title}>
+              {isTurkish ? 'Beklenmeyen bir durum oluştu' : 'Something went wrong'}
+            </Text>
             <Text style={styles.subtitle}>
-              Uygulama güvenli kurtarma moduna alındı. Verileriniz kalıcı hafızada korunmaktadır.
+              {isTurkish
+                ? 'Uygulama güvenli kurtarma moduna alındı. Verileriniz kalıcı hafızada korunmaktadır.'
+                : 'Focal entered safe recovery mode. Your focus data remains preserved in local storage.'}
             </Text>
 
             {__DEV__ && this.state.error?.message && (
@@ -99,7 +109,7 @@ export class RootErrorBoundary extends Component<Props, State> {
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Uygulamayı yeniden başlat"
+              accessibilityLabel={isTurkish ? 'Uygulamayı yeniden başlat' : 'Restart app'}
               onPress={this.handleReset}
               hitSlop={12}
               style={({ pressed }) => [
@@ -107,7 +117,9 @@ export class RootErrorBoundary extends Component<Props, State> {
                 pressed && styles.buttonPressed,
               ]}
             >
-              <Text style={styles.buttonText}>YENİDEN BAŞLAT</Text>
+              <Text style={styles.buttonText}>
+                {isTurkish ? 'YENİDEN BAŞLAT' : 'RESTART APP'}
+              </Text>
             </Pressable>
           </View>
         </View>

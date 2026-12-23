@@ -4,6 +4,7 @@ import Animated, {
   interpolate,
   interpolateColor,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
@@ -38,15 +39,19 @@ export const ModernSwitch: React.FC<ModernSwitchProps> = React.memo(function Mod
   accessibilityLabel = 'Seçenek anahtarı',
   disabled = false,
 }) {
+  const reducedMotion = useReducedMotion();
   const progress = useSharedValue(value ? 1 : 0);
 
   useEffect(() => {
-    progress.value = withSpring(value ? 1 : 0, {
-      damping: 16,
-      stiffness: 260,
-      mass: 0.65,
-    });
-  }, [progress, value]);
+    const target = value ? 1 : 0;
+    progress.value = reducedMotion
+      ? target
+      : withSpring(target, {
+          damping: 16,
+          stiffness: 260,
+          mass: 0.65,
+        });
+  }, [progress, reducedMotion, value]);
 
   const trackStyle = useAnimatedStyle(() => {
     const backgroundColor = interpolateColor(

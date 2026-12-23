@@ -12,12 +12,15 @@ export type FocusPreferences = {
   theme: ThemeMode;
   language: Language;
   notificationsEnabled: boolean;
+  dailyReminderEnabled: boolean;
+  dailyReminderHours: number[];
   hapticsEnabled: boolean;
   soundEnabled: boolean;
   onboardingCompleted: boolean;
   completedSessions: number;
   totalFocusMinutes: number;
   pomodoroEnabled: boolean;
+  pomodoroAutoAdvance: boolean;
   pomodoroCycle: number;
   pomodoroFocusMinutes: number;
   pomodoroShortBreakMinutes: number;
@@ -25,6 +28,7 @@ export type FocusPreferences = {
   soundAlertTone: SoundAlertTone;
   ambientSound: AmbientSoundType;
   flipToFocus: boolean;
+  keepAwake: boolean;
   weeklyHistory: number[];
   weeklyHistoryStartDate?: string;
 };
@@ -38,12 +42,15 @@ const defaults: FocusPreferences = {
   theme: 'dark',
   language: 'tr',
   notificationsEnabled: false,
+  dailyReminderEnabled: false,
+  dailyReminderHours: [9, 14],
   hapticsEnabled: true,
   soundEnabled: true,
   onboardingCompleted: false,
   completedSessions: 0,
   totalFocusMinutes: 0,
   pomodoroEnabled: false,
+  pomodoroAutoAdvance: false,
   pomodoroCycle: 1,
   pomodoroFocusMinutes: 25,
   pomodoroShortBreakMinutes: 5,
@@ -51,6 +58,7 @@ const defaults: FocusPreferences = {
   soundAlertTone: 'crystal',
   ambientSound: 'none',
   flipToFocus: false,
+  keepAwake: true,
   weeklyHistory: [0, 0, 0, 0, 0, 0, 0],
 };
 
@@ -66,43 +74,68 @@ function getLocalStorage() {
   }
 }
 
+function cloneDefaults(): FocusPreferences {
+  return {
+    ...defaults,
+    dailyReminderHours: [...defaults.dailyReminderHours],
+    weeklyHistory: [...defaults.weeklyHistory],
+  };
+}
+
 export function loadPreferences(): FocusPreferences {
   const storage = getLocalStorage();
   const serialized = storage?.getItem(STORAGE_KEY) ?? storage?.getItem(LEGACY_STORAGE_KEY);
 
   if (!serialized) {
-    return defaults;
+    return cloneDefaults();
   }
 
   try {
     const parsed = JSON.parse(serialized) as Partial<FocusPreferences>;
+    const isFiniteNum = (v: unknown): v is number =>
+      typeof v === 'number' && Number.isFinite(v);
+    const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
     return {
-      sessionMinutes: typeof parsed.sessionMinutes === 'number'
-        ? Math.min(720, Math.max(1, Math.round(parsed.sessionMinutes)))
+      sessionMinutes: isFiniteNum(parsed.sessionMinutes)
+        ? Math.min(180, Math.max(1, Math.round(parsed.sessionMinutes)))
         : defaults.sessionMinutes,
-      sessionSeconds: typeof parsed.sessionSeconds === 'number'
+      sessionSeconds: isFiniteNum(parsed.sessionSeconds)
         ? Math.min(3600, Math.max(5, Math.round(parsed.sessionSeconds)))
         : defaults.sessionSeconds,
       durationUnit: parsed.durationUnit === 'seconds' ? 'seconds' : 'minutes',
       theme: parsed.theme === 'light' ? 'light' : 'dark',
       language: parsed.language === 'en' ? 'en' : 'tr',
       notificationsEnabled: parsed.notificationsEnabled === true,
+      dailyReminderEnabled: parsed.dailyReminderEnabled === true,
+      dailyReminderHours: Array.isArray(parsed.dailyReminderHours)
+        ? parsed.dailyReminderHours
+            .filter((h): h is number => typeof h === 'number' && Number.isInteger(h) && h >= 0 && h <= 23)
+            .slice(0, 6)
+        : defaults.dailyReminderHours,
       hapticsEnabled: parsed.hapticsEnabled !== false,
       soundEnabled: parsed.soundEnabled !== false,
       onboardingCompleted: parsed.onboardingCompleted === true,
-      completedSessions: typeof parsed.completedSessions === 'number' ? Math.max(0, Math.round(parsed.completedSessions)) : 0,
-      totalFocusMinutes: typeof parsed.totalFocusMinutes === 'number' ? Math.max(0, Math.round(parsed.totalFocusMinutes)) : 0,
+      completedSessions: isFiniteNum(parsed.completedSessions)
+        ? Math.max(0, Math.round(parsed.completedSessions))
+        : 0,
+      totalFocusMinutes: isFiniteNum(parsed.totalFocusMinutes)
+        ? Math.max(0, Math.round(parsed.totalFocusMinutes))
+        : 0,
       pomodoroEnabled: parsed.pomodoroEnabled === true,
-      pomodoroCycle: typeof parsed.pomodoroCycle === 'number'
+      pomodoroAutoAdvance: parsed.pomodoroAutoAdvance === true,
+      pomodoroCycle: isFiniteNum(parsed.pomodoroCycle)
         ? Math.min(4, Math.max(1, Math.round(parsed.pomodoroCycle)))
         : 1,
-      pomodoroFocusMinutes: typeof parsed.pomodoroFocusMinutes === 'number'
+      pomodoroFocusMinutes: isFiniteNum(parsed.pomodoroFocusMinutes)
         ? Math.min(180, Math.max(1, Math.round(parsed.pomodoroFocusMinutes)))
-        : (typeof parsed.sessionMinutes === 'number' ? Math.min(180, Math.max(1, Math.round(parsed.sessionMinutes))) : 25),
-      pomodoroShortBreakMinutes: typeof parsed.pomodoroShortBreakMinutes === 'number'
+        : isFiniteNum(parsed.sessionMinutes)
+          ? Math.min(180, Math.max(1, Math.round(parsed.sessionMinutes)))
+          : 25,
+      pomodoroShortBreakMinutes: isFiniteNum(parsed.pomodoroShortBreakMinutes)
         ? Math.min(60, Math.max(1, Math.round(parsed.pomodoroShortBreakMinutes)))
         : 5,
-      pomodoroLongBreakMinutes: typeof parsed.pomodoroLongBreakMinutes === 'number'
+      pomodoroLongBreakMinutes: isFiniteNum(parsed.pomodoroLongBreakMinutes)
         ? Math.min(120, Math.max(1, Math.round(parsed.pomodoroLongBreakMinutes)))
         : 15,
       soundAlertTone:
@@ -122,6 +155,7 @@ export function loadPreferences(): FocusPreferences {
           : 'none',
 
       flipToFocus: parsed.flipToFocus === true,
+      keepAwake: parsed.keepAwake !== false,
       weeklyHistory:
         Array.isArray(parsed.weeklyHistory) && parsed.weeklyHistory.length === 7
           ? parsed.weeklyHistory.map((val) =>
@@ -129,12 +163,12 @@ export function loadPreferences(): FocusPreferences {
             )
           : [0, 0, 0, 0, 0, 0, 0],
       weeklyHistoryStartDate:
-        typeof parsed.weeklyHistoryStartDate === 'string'
+        typeof parsed.weeklyHistoryStartDate === 'string' && ISO_DATE_RE.test(parsed.weeklyHistoryStartDate)
           ? parsed.weeklyHistoryStartDate
           : undefined,
     };
   } catch {
-    return defaults;
+    return cloneDefaults();
   }
 }
 

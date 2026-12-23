@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   Platform,
@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
@@ -26,8 +27,12 @@ import { useFocusTimer } from './src/hooks/useFocusTimer';
 import { useFlipToFocus } from './src/hooks/useFlipToFocus';
 import { playFocusStartSound, playTickSound } from './src/audio/soundEngine';
 import { checkAndPromptStoreReview } from './src/services/storeReview';
-import { recordMindfulMinutes } from './src/services/healthKitService';
 import { translations } from './src/i18n/translations';
+import {
+  subscribeToWidgetActions,
+  syncLiveActivity,
+  syncWidgetSnapshot,
+} from './src/widgets/widgetService';
 import type { AmbientSoundType, DurationUnit } from './src/storage/preferencesStorage';
 
 function FocusEngineScreen() {
@@ -47,10 +52,13 @@ function FocusEngineScreen() {
     language,
     hapticsEnabled,
     notificationsEnabled,
+    dailyReminderEnabled,
+    dailyReminderHours,
     soundEnabled,
     completedSessions,
     totalFocusMinutes,
     pomodoroEnabled,
+    pomodoroAutoAdvance,
     pomodoroCycle,
     pomodoroFocusMinutes,
     pomodoroShortBreakMinutes,
@@ -58,6 +66,7 @@ function FocusEngineScreen() {
     soundAlertTone,
     ambientSound,
     flipToFocus,
+    keepAwake,
     weeklyHistory,
     handleChangeDurationUnit,
     handleThemeChange,
@@ -65,10 +74,15 @@ function FocusEngineScreen() {
     handleToggleHaptics,
     handleToggleSound,
     handleNotificationsToggle,
-    handleTogglePomodoro,
+    handleToggleDailyReminder,
+    handleToggleDailyReminderHour,
+    handleSetFocusMode,
+    handleTogglePomodoroAutoAdvance,
     handleSelectSoundTone,
     handleSelectAmbientSound,
     handleToggleFlipToFocus,
+    handleToggleKeepAwake,
+    resetStatistics,
     setPomodoroCycle,
     setPomodoroFocusMinutes,
     setPomodoroShortBreakMinutes,
@@ -90,11 +104,6 @@ function FocusEngineScreen() {
     (addedMinutes: number) => {
       recordCompletedSession(addedMinutes);
       void checkAndPromptStoreReview(completedSessions + 1);
-      void recordMindfulMinutes({
-        startDate: new Date(Date.now() - addedMinutes * 60 * 1000),
-        endDate: new Date(),
-        minutes: addedMinutes,
-      });
     },
     [completedSessions, recordCompletedSession]
   );
@@ -109,6 +118,7 @@ function FocusEngineScreen() {
     elapsedText,
     timerMode,
     pomodoroCycle: currentTimerCycle,
+    effectiveTargetSeconds,
     toggleTimer,
     resetTimer,
     skipStage,
@@ -125,10 +135,12 @@ function FocusEngineScreen() {
     soundAlertTone,
     ambientSound,
     pomodoroEnabled,
+    pomodoroAutoAdvance,
     pomodoroCycle,
     pomodoroFocusMinutes,
     pomodoroShortBreakMinutes,
     pomodoroLongBreakMinutes,
+    isPreferencesLoaded,
     notificationTitle: t.notifications.title,
     notificationBody: t.notifications.body,
     breakNotificationTitle: t.notifications.breakTitle,
@@ -146,6 +158,102 @@ function FocusEngineScreen() {
       }
     },
   });
+
+  const toggleTimerRef = useRef(toggleTimer);
+  toggleTimerRef.current = toggleTimer;
+
+  // Keep screen awake during active focus sessions when enabled
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (keepAwake && isRunning) {
+      void activateKeepAwakeAsync('focal-timer').catch(() => {});
+      return () => {
+        void deactivateKeepAwake('focal-timer').catch(() => {});
+      };
+    }
+    void deactivateKeepAwake('focal-timer').catch(() => {});
+    return undefined;
+  }, [isRunning, keepAwake]);
+
+  useEffect(() => {
+    if (!isPreferencesLoaded || !onboardingCompleted) return;
+    return subscribeToWidgetActions(() => {
+      toggleTimerRef.current();
+    });
+  }, [isPreferencesLoaded, onboardingCompleted]);
+
+  const todayMinutes = useMemo(() => {
+    const day = new Date().getDay();
+    const todayIdx = day === 0 ? 6 : day - 1;
+    return weeklyHistory[todayIdx] ?? 0;
+  }, [weeklyHistory]);
+
+  const elapsedRefForWidget = useRef(elapsed);
+  elapsedRefForWidget.current = elapsed;
+  const isAtZeroForWidget = elapsed === 0;
+
+  // Sync home-screen widget ONLY on state transitions or reset-to-zero (never every second)
+  useEffect(() => {
+    if (!isPreferencesLoaded) return;
+    const remainingSeconds = Math.max(0, effectiveTargetSeconds - elapsedRefForWidget.current);
+    const endAtMs = isRunning ? Date.now() + remainingSeconds * 1000 : 0;
+    syncWidgetSnapshot({
+      todayMinutes,
+      completedSessions,
+      sessionMinutes: pomodoroEnabled ? pomodoroFocusMinutes : sessionMinutes,
+      isRunning,
+      timerMode,
+      remainingSeconds,
+      progress,
+      language,
+      theme,
+      endAtMs,
+    });
+  }, [
+    completedSessions,
+    effectiveTargetSeconds,
+    isAtZeroForWidget,
+    isPreferencesLoaded,
+    isRunning,
+    language,
+    pomodoroEnabled,
+    pomodoroFocusMinutes,
+    sessionMinutes,
+    theme,
+    timerMode,
+    todayMinutes,
+  ]);
+
+  // Sync iOS Live Activity (internally throttled to 5s inside widgetService)
+  useEffect(() => {
+    if (!isPreferencesLoaded || Platform.OS !== 'ios') return;
+    const remainingSeconds = Math.max(0, effectiveTargetSeconds - elapsed);
+    syncLiveActivity({
+      todayMinutes,
+      completedSessions,
+      sessionMinutes: pomodoroEnabled ? pomodoroFocusMinutes : sessionMinutes,
+      isRunning,
+      timerMode,
+      remainingSeconds,
+      progress,
+      language,
+      theme,
+    });
+  }, [
+    completedSessions,
+    effectiveTargetSeconds,
+    elapsed,
+    isPreferencesLoaded,
+    isRunning,
+    language,
+    pomodoroEnabled,
+    pomodoroFocusMinutes,
+    progress,
+    sessionMinutes,
+    theme,
+    timerMode,
+    todayMinutes,
+  ]);
 
   const isBreak = timerMode === 'shortBreak' || timerMode === 'longBreak';
 
@@ -250,12 +358,15 @@ function FocusEngineScreen() {
 
   const handleBannerAction = useCallback(() => {
     dismissCompletion();
+    if (isRunning) {
+      return;
+    }
     if (lastCompletedStage === 'focus' && pomodoroEnabled) {
       toggleTimer();
     } else {
       resetTimer();
     }
-  }, [dismissCompletion, lastCompletedStage, pomodoroEnabled, resetTimer, toggleTimer]);
+  }, [dismissCompletion, isRunning, lastCompletedStage, pomodoroEnabled, resetTimer, toggleTimer]);
 
   const footerHint = useMemo(() => {
     if (isBreak) {
@@ -275,13 +386,13 @@ function FocusEngineScreen() {
   }, [triggerImpact]);
 
   const closeDrawer = useCallback(() => {
-    if (activeMenuIndex === 1) {
+    if (activeMenuIndex === 0 && !pomodoroEnabled) {
       commitDuration();
     }
     setIsDrawerOpen(false);
     triggerImpact(Haptics.ImpactFeedbackStyle.Light);
     void playTickSound();
-  }, [activeMenuIndex, commitDuration, triggerImpact]);
+  }, [activeMenuIndex, commitDuration, pomodoroEnabled, triggerImpact]);
 
   const edgePanGesture = useMemo(
     () =>
@@ -318,12 +429,12 @@ function FocusEngineScreen() {
     handleChangeDurationUnit(unit);
   }, [handleChangeDurationUnit, isRunning, pomodoroEnabled, resetTimer]);
 
-  const handleTogglePomodoroSafe = useCallback(() => {
+  const handleSetFocusModeSafe = useCallback((mode: 'standard' | 'pomodoro') => {
     if (isRunning) {
       resetTimer();
     }
-    handleTogglePomodoro();
-  }, [handleTogglePomodoro, isRunning, resetTimer]);
+    handleSetFocusMode(mode);
+  }, [handleSetFocusMode, isRunning, resetTimer]);
 
   const handleSelectPomodoroPresetSafe = useCallback((focus: number, shortM: number, longM: number) => {
     if (isRunning) {
@@ -356,20 +467,27 @@ function FocusEngineScreen() {
   );
 
   if (!isPreferencesLoaded) {
-    return <View style={[styles.screen, { backgroundColor: colors.background }]} />;
+    return (
+      <View style={[styles.screen, { backgroundColor: colors.background }]}>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+      </View>
+    );
   }
 
   if (!onboardingCompleted) {
     return (
-      <OnboardingScreen
-        colors={colors}
-        initialLanguage={language}
-        onLanguageChange={handleToggleLanguage}
-        onComplete={(p) => {
-          completeOnboarding(p);
-          void playFocusStartSound();
-        }}
-      />
+      <View style={[styles.root, { backgroundColor: colors.background }]}>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <OnboardingScreen
+          colors={colors}
+          initialLanguage={language}
+          onLanguageChange={handleToggleLanguage}
+          onComplete={(p) => {
+            completeOnboarding(p);
+            void playFocusStartSound();
+          }}
+        />
+      </View>
     );
   }
 
@@ -473,8 +591,11 @@ function FocusEngineScreen() {
           language={language}
           hapticsEnabled={hapticsEnabled}
           notificationsEnabled={notificationsEnabled}
+          dailyReminderEnabled={dailyReminderEnabled}
+          dailyReminderHours={dailyReminderHours}
           soundEnabled={soundEnabled}
           pomodoroEnabled={pomodoroEnabled}
+          pomodoroAutoAdvance={pomodoroAutoAdvance}
           pomodoroFocusMinutes={pomodoroFocusMinutes}
           soundAlertTone={soundAlertTone}
           completedSessions={completedSessions}
@@ -493,16 +614,22 @@ function FocusEngineScreen() {
           onToggleLanguage={handleToggleLanguage}
           onToggleHaptics={handleToggleHaptics}
           onToggleNotifications={handleNotificationsToggleWrapper}
+          onToggleDailyReminder={handleToggleDailyReminder}
+          onToggleDailyReminderHour={handleToggleDailyReminderHour}
           onToggleSound={handleToggleSound}
-          onTogglePomodoro={handleTogglePomodoroSafe}
+          onSetFocusMode={handleSetFocusModeSafe}
+          onTogglePomodoroAutoAdvance={handleTogglePomodoroAutoAdvance}
           onSelectPomodoroPreset={handleSelectPomodoroPresetSafe}
           onSelectShortBreak={setPomodoroShortBreakMinutes}
           ambientSound={ambientSound}
           flipToFocus={flipToFocus}
+          keepAwake={keepAwake}
           onSelectLongBreak={setPomodoroLongBreakMinutes}
           onSelectSoundTone={handleSelectSoundTone}
           onSelectAmbientSound={handleSelectAmbientSoundWithState}
           onToggleFlipToFocus={handleToggleFlipToFocus}
+          onToggleKeepAwake={handleToggleKeepAwake}
+          onResetStats={resetStatistics}
         />
       </View>
     </GestureHandlerRootView>
@@ -562,6 +689,7 @@ const styles = StyleSheet.create({
   },
   topMeta: {
     marginLeft: 16,
+    alignItems: 'flex-end',
   },
   topMetaBrandRow: {
     flexDirection: 'row',

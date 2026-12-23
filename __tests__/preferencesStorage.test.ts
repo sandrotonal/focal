@@ -37,7 +37,7 @@ describe('preferencesStorage (web)', () => {
     mockStorage['focal.preferences'] = JSON.stringify({
       sessionMinutes: 9999,
     });
-    expect(loadPreferences().sessionMinutes).toBe(720);
+    expect(loadPreferences().sessionMinutes).toBe(180);
 
     mockStorage['focal.preferences'] = JSON.stringify({
       sessionMinutes: -10,
@@ -53,12 +53,15 @@ describe('preferencesStorage (web)', () => {
       theme: 'light',
       language: 'en',
       notificationsEnabled: true,
+      dailyReminderEnabled: true,
+      dailyReminderHours: [9, 20],
       hapticsEnabled: false,
       soundEnabled: false,
       onboardingCompleted: true,
       completedSessions: 8,
       totalFocusMinutes: 400,
       pomodoroEnabled: true,
+      pomodoroAutoAdvance: true,
       pomodoroCycle: 3,
       pomodoroFocusMinutes: 25,
       pomodoroShortBreakMinutes: 5,
@@ -66,6 +69,7 @@ describe('preferencesStorage (web)', () => {
       soundAlertTone: 'tibetan',
       ambientSound: 'brown',
       flipToFocus: true,
+      keepAwake: true,
       weeklyHistory: [0, 0, 0, 0, 0, 0, 0],
     };
 
@@ -146,6 +150,33 @@ describe('preferencesStorage (web)', () => {
     expect(loaded.pomodoroFocusMinutes).toBe(180);
     expect(loaded.pomodoroShortBreakMinutes).toBe(60);
     expect(loaded.pomodoroLongBreakMinutes).toBe(120);
+  });
+
+  it('validates pomodoroAutoAdvance and defaults to false', () => {
+    expect(loadPreferences().pomodoroAutoAdvance).toBe(false);
+
+    mockStorage['focal.preferences'] = JSON.stringify({
+      pomodoroAutoAdvance: true,
+    });
+    expect(loadPreferences().pomodoroAutoAdvance).toBe(true);
+
+    mockStorage['focal.preferences'] = JSON.stringify({
+      pomodoroAutoAdvance: 'yes',
+    });
+    expect(loadPreferences().pomodoroAutoAdvance).toBe(false);
+  });
+
+  it('validates dailyReminderEnabled and filters dailyReminderHours safely', () => {
+    expect(loadPreferences().dailyReminderEnabled).toBe(false);
+    expect(loadPreferences().dailyReminderHours).toEqual([9, 14]);
+
+    mockStorage['focal.preferences'] = JSON.stringify({
+      dailyReminderEnabled: true,
+      dailyReminderHours: [9, 99, -1, 'bad', 20],
+    });
+    const loaded = loadPreferences();
+    expect(loaded.dailyReminderEnabled).toBe(true);
+    expect(loaded.dailyReminderHours).toEqual([9, 20]);
   });
 
   it('migrates from legacy focus-engine.preferences key if focal.preferences is missing', () => {

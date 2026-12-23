@@ -2,6 +2,7 @@
   "expo": {
     "name": "FOCAL",
     "slug": "focal",
+    "scheme": "focal",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -13,20 +14,53 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/icon.png",
+          "icon": "./assets/notification-icon.png",
           "color": "#0A84FF"
         }
       ],
       "expo-audio",
       "expo-asset",
-      "expo-updates"
+      "expo-updates",
+      [
+        "expo-widgets",
+        {
+          "groupIdentifier": "group.com.sandrotonal.focal",
+          "frequentUpdates": true,
+          "enableLiveActivities": true,
+          "enableAndroid": false,
+          "widgets": [
+            {
+              "name": "FocalFocusWidget",
+              "displayName": "FOCAL",
+              "description": "Quick focus launch, daily minutes, and lock screen status.",
+              "contentMarginsDisabled": true,
+              "supportedFamilies": [
+                "systemSmall",
+                "systemMedium",
+                "accessoryCircular",
+                "accessoryRectangular",
+                "accessoryInline"
+              ]
+            }
+          ]
+        }
+      ],
+      "./plugins/withFocalAndroidWidget"
     ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sandrotonal.focal",
       "infoPlist": {
-        "NSHealthShareUsageDescription": "Focal uses Apple Health to read focus session data.",
-        "NSHealthUpdateUsageDescription": "Focal records your completed focus sessions as Mindful Minutes in Apple Health."
+        "NSSupportsLiveActivities": true,
+        "CADisableMinimumFrameDurationOnPhone": true
+      },
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["CA92.1", "1C8F.1"]
+          }
+        ]
       }
     },
     "android": {
@@ -37,7 +71,11 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.sandrotonal.focal"
+      "package": "com.sandrotonal.focal",
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"

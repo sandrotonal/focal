@@ -46,3 +46,6 @@ yarn-error.*
 
 # raw audio source directory
 ses/
+
+# Local release APK builds
+*.apk

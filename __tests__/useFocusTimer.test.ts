@@ -7,8 +7,10 @@ import {
   calculateTargetSeconds,
   computeElapsedSeconds,
   formatElapsed,
+  getCompletionTransition,
   getNextPomodoroStage,
   getResetPomodoroState,
+  shouldCompleteTimer,
 } from '../src/hooks/useFocusTimer';
 
 describe('formatElapsed', () => {
@@ -167,5 +169,61 @@ describe('computeElapsedSeconds', () => {
     expect(computeElapsedSeconds(5_000, 1_000)).toBe(0);
     expect(computeElapsedSeconds(Number.NaN, 1_000)).toBe(0);
     expect(computeElapsedSeconds(1_000, Number.POSITIVE_INFINITY)).toBe(0);
+  });
+});
+
+describe('getCompletionTransition', () => {
+  test('stays idle in standard mode', () => {
+    expect(getCompletionTransition('focus', 2, false, true)).toEqual({
+      nextMode: 'focus',
+      nextCycle: 2,
+      shouldAutoStart: false,
+    });
+  });
+
+  test('advances stage and auto-starts when pomodoroAutoAdvance is enabled', () => {
+    expect(getCompletionTransition('focus', 1, true, true)).toEqual({
+      nextMode: 'shortBreak',
+      nextCycle: 1,
+      shouldAutoStart: true,
+    });
+    expect(getCompletionTransition('shortBreak', 1, true, true)).toEqual({
+      nextMode: 'focus',
+      nextCycle: 2,
+      shouldAutoStart: true,
+    });
+    expect(getCompletionTransition('longBreak', 4, true, true)).toEqual({
+      nextMode: 'focus',
+      nextCycle: 1,
+      shouldAutoStart: true,
+    });
+  });
+
+  test('advances stage without auto-starting when pomodoroAutoAdvance is disabled', () => {
+    expect(getCompletionTransition('focus', 4, true, false)).toEqual({
+      nextMode: 'longBreak',
+      nextCycle: 4,
+      shouldAutoStart: false,
+    });
+  });
+});
+
+describe('shouldCompleteTimer (00:01 boundary & background reconciliation)', () => {
+  test('does not complete before reaching target threshold', () => {
+    const start = 10_000;
+    expect(shouldCompleteTimer(start, start + 14_000, 15)).toBe(false);
+    expect(shouldCompleteTimer(start, start + 14_900, 15)).toBe(false);
+  });
+
+  test('completes within 50ms tolerance to prevent stalling at 00:01', () => {
+    const start = 10_000;
+    expect(shouldCompleteTimer(start, start + 14_960, 15)).toBe(true);
+    expect(shouldCompleteTimer(start, start + 15_000, 15)).toBe(true);
+    expect(shouldCompleteTimer(start, start + 22_000, 15)).toBe(true);
+  });
+
+  test('returns false safely on null or invalid timestamps', () => {
+    expect(shouldCompleteTimer(null, 20_000, 15)).toBe(false);
+    expect(shouldCompleteTimer(Number.NaN, 20_000, 15)).toBe(false);
   });
 });

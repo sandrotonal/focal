@@ -8,6 +8,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
   FadeIn,
   FadeOut,
@@ -15,6 +16,7 @@ import Animated, {
   interpolateColor,
   runOnJS,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
@@ -42,6 +44,7 @@ export const ModernResetButton: React.FC<ModernResetButtonProps> = React.memo(fu
   disabled = false,
   style,
 }) {
+  const reduceMotion = Boolean(useReducedMotion());
   const [isHovered, setIsHovered] = useState(false);
   const [isPressed, setIsPressed] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
@@ -51,13 +54,16 @@ export const ModernResetButton: React.FC<ModernResetButtonProps> = React.memo(fu
 
   useEffect(() => {
     if (!isClosing) {
-      progress.value = withSpring(active ? 1 : 0, {
-        damping: 17,
-        stiffness: 260,
-        mass: 0.75,
-      });
+      progress.set(
+        reduceMotion
+          ? active ? 1 : 0
+          : withSpring(active ? 1 : 0, {
+              duration: 320,
+              dampingRatio: 0.82,
+            })
+      );
     }
-  }, [active, isClosing, progress]);
+  }, [active, isClosing, progress, reduceMotion]);
 
   const idleBg = theme === 'dark' ? '#181A1F' : '#222224';
   const activeBg = 'rgb(255, 69, 69)';
@@ -123,46 +129,65 @@ export const ModernResetButton: React.FC<ModernResetButtonProps> = React.memo(fu
     }
   }, []);
 
+  useEffect(() => {
+    return () => {
+      cancelAnimation(progress);
+    };
+  }, [progress]);
+
+  const finishReset = useCallback(() => {
+    setIsClosing(false);
+    onPress();
+  }, [onPress]);
+
   const handlePress = useCallback(() => {
     if (disabled || isClosing) {
       return;
     }
     setIsClosing(true);
 
-    if (progress.value > 0.35) {
+    if (reduceMotion) {
+      progress.set(0);
+      finishReset();
+      return;
+    }
+
+    if (progress.get() > 0.35) {
       // Already expanded: smoothly collapse back to 50px circle
-      progress.value = withTiming(
-        0,
-        { duration: 280, easing: Easing.bezier(0.25, 0.1, 0.25, 1) },
-        (finished) => {
-          if (finished) {
-            runOnJS(onPress)();
-            runOnJS(setIsClosing)(false);
+      progress.set(
+        withTiming(
+          0,
+          { duration: 260, easing: Easing.bezier(0.25, 0.1, 0.25, 1) },
+          () => {
+            runOnJS(finishReset)();
           }
-        }
+        )
       );
     } else {
-      // Tap without hover: briefly expand and then smoothly collapse
-      progress.value = withTiming(
-        1,
-        { duration: 160, easing: Easing.out(Easing.quad) },
-        (expanded) => {
-          if (expanded) {
-            progress.value = withTiming(
-              0,
-              { duration: 280, easing: Easing.bezier(0.25, 0.1, 0.25, 1) },
-              (finished) => {
-                if (finished) {
-                  runOnJS(onPress)();
-                  runOnJS(setIsClosing)(false);
+      // Tap without hover: briefly expand and then smoothly collapse (always releases lock even if cancelled)
+      progress.set(
+        withTiming(
+          1,
+          { duration: 150, easing: Easing.out(Easing.quad) },
+          (expanded) => {
+            if (!expanded) {
+              runOnJS(setIsClosing)(false);
+              return;
+            }
+            progress.set(
+              withTiming(
+                0,
+                { duration: 260, easing: Easing.bezier(0.25, 0.1, 0.25, 1) },
+                () => {
+                  runOnJS(finishReset)();
                 }
-              }
+              )
             );
           }
-        }
+        )
       );
     }
-  }, [disabled, isClosing, onPress, progress]);
+  }, [disabled, finishReset, isClosing, progress, reduceMotion]);
 
   return (
     <Animated.View

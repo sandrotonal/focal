@@ -15,6 +15,7 @@ const LEGACY_STORAGE_KEY = 'focus-engine.timer';
 
 const memoryCache = new Map<string, string>();
 let initPromise: Promise<TimerState> | null = null;
+let writeQueue: Promise<void> = Promise.resolve();
 
 export function initTimerStorage(): Promise<TimerState> {
   if (initPromise) {
@@ -57,10 +58,23 @@ export function loadTimerState(): TimerState {
 
   try {
     const parsed = JSON.parse(serialized) as Partial<TimerState>;
+    const safeElapsed =
+      typeof parsed.elapsed === 'number' && Number.isFinite(parsed.elapsed)
+        ? Math.max(0, Math.floor(parsed.elapsed))
+        : 0;
+    const safeStartedAt =
+      typeof parsed.startedAt === 'number' && Number.isFinite(parsed.startedAt)
+        ? parsed.startedAt
+        : null;
+    const safeCycle =
+      typeof parsed.pomodoroCycle === 'number' && Number.isFinite(parsed.pomodoroCycle)
+        ? Math.min(4, Math.max(1, Math.round(parsed.pomodoroCycle)))
+        : 1;
+
     return {
-      elapsed: typeof parsed.elapsed === 'number' ? Math.max(0, parsed.elapsed) : 0,
+      elapsed: safeElapsed,
       isRunning: parsed.isRunning === true,
-      startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : null,
+      startedAt: safeStartedAt,
       scheduledNotificationId:
         typeof parsed.scheduledNotificationId === 'string'
           ? parsed.scheduledNotificationId
@@ -69,10 +83,7 @@ export function loadTimerState(): TimerState {
         parsed.timerMode === 'shortBreak' || parsed.timerMode === 'longBreak'
           ? parsed.timerMode
           : 'focus',
-      pomodoroCycle:
-        typeof parsed.pomodoroCycle === 'number'
-          ? Math.min(4, Math.max(1, Math.round(parsed.pomodoroCycle)))
-          : 1,
+      pomodoroCycle: safeCycle,
     };
   } catch {
     return {
@@ -90,6 +101,14 @@ export function saveTimerState(state: TimerState): void {
   const serialized = JSON.stringify(state);
   memoryCache.set(STORAGE_KEY, serialized);
 
-  // Asynchronously persist to persistent storage
-  void AsyncStorage.setItem(STORAGE_KEY, serialized).catch(() => {});
+  // Atomic serialized write queue prevents rapid start/pause/reset calls from overwriting out of order
+  writeQueue = writeQueue
+    .then(async () => {
+      try {
+        await AsyncStorage.setItem(STORAGE_KEY, serialized);
+      } catch {
+        // Non-fatal storage error
+      }
+    })
+    .catch(() => {});
 }

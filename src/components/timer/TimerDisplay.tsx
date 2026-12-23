@@ -7,11 +7,13 @@ import {
   View,
 } from 'react-native';
 import Animated, {
+  Easing,
   runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
@@ -23,6 +25,7 @@ import type { ThemeMode } from '../../storage/preferencesStorage';
 const RESET_THRESHOLD = 112;
 const FLICK_THRESHOLD = -56;
 const FLICK_VELOCITY = -650;
+const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 
 function rubberBand(value: number, dimension: number, constant = 0.55) {
   'worklet';
@@ -89,23 +92,25 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = React.memo(function Tim
         .maxDuration(350)
         .maxDistance(18)
         .onBegin(() => {
-          runningScale.value = withSpring(0.975, {
-            damping: 20,
-            stiffness: 450,
-            mass: 0.5,
-          });
+          if (reduceMotion) return;
+          runningScale.set(withTiming(0.968, { duration: 110, easing: EASE_OUT }));
         })
         .onFinalize(() => {
-          runningScale.value = withSpring(isRunning ? 1.012 : 1, {
-            damping: 20,
-            stiffness: 300,
-            mass: 0.7,
-          });
+          if (reduceMotion) {
+            runningScale.set(1);
+            return;
+          }
+          runningScale.set(
+            withSpring(1, {
+              duration: 360,
+              dampingRatio: 0.85,
+            })
+          );
         })
         .onEnd(() => {
           runOnJS(onToggleTimer)();
         }),
-    [isRunning, onToggleTimer, runningScale]
+    [onToggleTimer, reduceMotion, runningScale]
   );
 
   const panGesture = useMemo(
@@ -113,39 +118,47 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = React.memo(function Tim
       Gesture.Pan()
         .minDistance(12)
         .onStart(() => {
-          gestureStartY.value = translateY.value;
-          runningScale.value = withSpring(0.982, {
-            damping: 18,
-            stiffness: 420,
-            mass: 0.55,
-          });
+          gestureStartY.set(translateY.get());
+          if (!reduceMotion) {
+            runningScale.set(withTiming(0.976, { duration: 120, easing: EASE_OUT }));
+          }
         })
         .onUpdate((event) => {
-          translateY.value = gestureStartY.value + rubberBand(event.translationY, height);
+          if (reduceMotion) return;
+          translateY.set(gestureStartY.get() + rubberBand(event.translationY, height));
         })
         .onEnd((event) => {
           const shouldReset = event.translationY > RESET_THRESHOLD;
-          const shouldToggle = event.translationY < FLICK_THRESHOLD || event.velocityY < FLICK_VELOCITY;
-          const isShortDrag = Math.abs(event.translationY) < 30;
+          const shouldToggle =
+            (event.translationY < FLICK_THRESHOLD || event.velocityY < FLICK_VELOCITY) &&
+            Math.abs(event.translationY) > Math.abs(event.translationX);
 
-          translateY.value = withSpring(0, {
-            damping: shouldToggle || shouldReset ? 20 : 24,
-            stiffness: shouldToggle || shouldReset ? 220 : 250,
-            velocity: event.velocityY,
-          });
-          runningScale.value = withSpring(isRunning ? 1.012 : 1, {
-            damping: 22,
-            stiffness: 300,
-            mass: 0.7,
-          });
+          if (reduceMotion) {
+            translateY.set(0);
+            runningScale.set(1);
+          } else {
+            translateY.set(
+              withSpring(0, {
+                duration: shouldToggle || shouldReset ? 400 : 360,
+                dampingRatio: 0.8,
+                velocity: event.velocityY,
+              })
+            );
+            runningScale.set(
+              withSpring(1, {
+                duration: 360,
+                dampingRatio: 0.85,
+              })
+            );
+          }
 
           if (shouldReset) {
             runOnJS(onResetTimer)();
-          } else if (shouldToggle || isShortDrag) {
+          } else if (shouldToggle) {
             runOnJS(onToggleTimer)();
           }
         }),
-    [gestureStartY, height, isRunning, onResetTimer, onToggleTimer, runningScale, translateY]
+    [gestureStartY, height, onResetTimer, onToggleTimer, reduceMotion, runningScale, translateY]
   );
 
   const gesture = useMemo(
@@ -161,8 +174,8 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = React.memo(function Tim
   }, [height, insetsBottom, insetsTop, width]);
 
   const animatedCounterStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }, { scale: runningScale.value * dialScale }],
-  }));
+    transform: [{ translateY: translateY.get() }, { scale: runningScale.get() * dialScale }],
+  }), [dialScale]);
 
   const activeAriaLabel = isRunning ? ariaPause : ariaStart;
 
@@ -186,6 +199,7 @@ export const TimerDisplay: React.FC<TimerDisplayProps> = React.memo(function Tim
             primaryColor={colors.primary}
             mutedColor={colors.muted}
             hairlineColor={colors.hairline}
+            surfaceColor={colors.background}
             translateY={translateY}
             reducedMotion={Boolean(reduceMotion)}
             stageLabel={stageLabel}
